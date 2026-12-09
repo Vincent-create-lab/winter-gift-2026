@@ -1,0 +1,1004 @@
+import * as THREE from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+
+import { GIFT_CONFIG } from "../config.js";
+import { GiftAudio } from "./audio.js";
+import { createGlowTexture } from "./textures.js";
+import { MediaVision } from "./media.js";
+import { SantaStage } from "./three/santa.js";
+import { TreeStage } from "./three/tree.js";
+import { WishStage } from "./three/wish.js";
+import { GiftBoxStage } from "./three/gift.js";
+import { ScarfStage } from "./three/scarf.js";
+
+const STAGES = [
+  "OPENING",
+  "SANTA",
+  "TREE",
+  "WISH",
+  "GIFT",
+  "SCARF",
+  "LETTER",
+  "FREE_PLAY"
+];
+
+const STAGE_ORDER = ["SANTA", "TREE", "WISH", "GIFT", "SCARF", "LETTER"];
+
+const STAGE_QUERY_MAP = {
+  santa: "SANTA",
+  tree: "TREE",
+  wish: "WISH",
+  gift: "GIFT",
+  scarf: "SCARF",
+  letter: "LETTER"
+};
+
+const DEFAULT_CAMERA_POS = new THREE.Vector3(0, 1.5, 44);
+const DARK_BG = new THREE.Color(0x050711);
+const DARK_FOG = new THREE.FogExp2(0x050711, 0.008);
+
+// DOM references
+const webcamEl = document.getElementById("webcam");
+const canvasContainer = document.getElementById("canvas-container");
+const openingScreen = document.getElementById("opening-screen");
+const openingRecipient = document.getElementById("opening-recipient");
+const openingLine = document.getElementById("opening-line");
+const btnStart = document.getElementById("btn-start");
+
+const topHud = document.getElementById("top-hud");
+const mainTitle = document.getElementById("main-title");
+const stagePills = Array.from(document.querySelectorAll("#stage-pills .pill"));
+const uploadLabel = document.getElementById("upload-label");
+const fileInput = document.getElementById("file-input");
+const btnCameraSwitch = document.getElementById("btn-camera-switch");
+const btnMute = document.getElementById("btn-mute");
+const btnFullscreen = document.getElementById("btn-fullscreen");
+
+const bottomHud = document.getElementById("bottom-hud");
+const statusBanner = document.getElementById("status-banner");
+const unwrapBar = document.getElementById("unwrap-bar");
+const unwrapTrack = document.getElementById("unwrap-track");
+const unwrapFill = document.getElementById("unwrap-fill");
+const unwrapHandle = document.getElementById("unwrap-handle");
+const blowMeterWrap = document.getElementById("blow-meter-wrap");
+const blowMeterFill = document.getElementById("blow-meter-fill");
+const hudControls = document.getElementById("hud-controls");
+
+const polaroidModal = document.getElementById("polaroid-modal");
+const polaroidImg = document.getElementById("polaroid-img");
+const btnRetake = document.getElementById("btn-retake");
+const btnDownloadPolaroid = document.getElementById("btn-download-polaroid");
+const btnToLetter = document.getElementById("btn-to-letter");
+
+const letterOverlay = document.getElementById("letter-overlay");
+const letterTitle = document.getElementById("letter-title");
+const letterBody = document.getElementById("letter-body");
+const letterSign = document.getElementById("letter-sign");
+const letterActions = document.getElementById("letter-actions");
+const btnFreePlay = document.getElementById("btn-free-play");
+const btnReplay = document.getElementById("btn-replay");
+const debugPanel = document.getElementById("debug-panel");
+
+// URL parameters
+const urlParams = new URLSearchParams(window.location.search);
+const debugMode = urlParams.get("debug") === "1";
+const requestedStageKey = (urlParams.get("stage") || "").toLowerCase();
+const initialOverrideStage = STAGE_QUERY_MAP[requestedStageKey] || null;
+
+// Apply personalized copy from GIFT_CONFIG
+openingRecipient.textContent = `To ${GIFT_CONFIG.recipientName}`;
+openingLine.textContent = GIFT_CONFIG.openingLine;
+mainTitle.textContent = GIFT_CONFIG.themeTitle;
+document.title = GIFT_CONFIG.themeTitle;
+
+if (GIFT_CONFIG.showUploadButton || urlParams.get("upload") === "1") {
+  uploadLabel.classList.remove("hidden");
+}
+if (debugMode) {
+  debugPanel.classList.remove("hidden");
+}
+
+// Core Three.js renderer, scene, camera, lighting, and postprocessing
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  alpha: true,
+  preserveDrawingBuffer: true,
+  powerPreference: "high-performance"
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ReinhardToneMapping;
+renderer.toneMappingExposure = 2.0;
+canvasContainer.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = DARK_BG;
+scene.fog = DARK_FOG;
+
+const camera = new THREE.PerspectiveCamera(
+  45,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  200
+);
+camera.position.copy(DEFAULT_CAMERA_POS);
+camera.lookAt(0, DEFAULT_CAMERA_POS.y, 0);
+
+const pmremGenerator = new THREE.PMREMGenerator(renderer);
+scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const hemiLight = new THREE.HemisphereLight(0xfff1d6, 0x161a30, 0.72);
+scene.add(hemiLight);
+
+const keyLight = new THREE.DirectionalLight(0xffe0a3, 2.2);
+keyLight.position.set(14, 22, 24);
+scene.add(keyLight);
+
+const fillLight = new THREE.PointLight(0xf4a89d, 1.5, 90);
+fillLight.position.set(-18, 6, 20);
+scene.add(fillLight);
+
+const rimLight = new THREE.PointLight(0xffd275, 1.8, 95);
+rimLight.position.set(0, 18, -16);
+scene.add(rimLight);
+
+const frontWarmLight = new THREE.PointLight(0xfff0d8, 1.2, 70);
+frontWarmLight.position.set(0, 3, 36);
+scene.add(frontWarmLight);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.52,
+  0.45,
+  0.82
+);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+
+// Subsystems & 3D stages
+const audio = new GiftAudio(GIFT_CONFIG.bgmUrl);
+const vision = new MediaVision(webcamEl);
+const glowTexture = createGlowTexture();
+
+const santaStage = new SantaStage(scene, glowTexture);
+const treeStage = new TreeStage(scene, glowTexture);
+treeStage.loadPhotos(GIFT_CONFIG.photos);
+treeStage.setVisible(false);
+
+const wishStage = new WishStage(scene, glowTexture);
+const giftStage = new GiftBoxStage(scene, glowTexture);
+const scarfStage = new ScarfStage(scene, glowTexture, GIFT_CONFIG);
+
+// Runtime state
+let currentStage = "OPENING";
+let cameraAvailable = false;
+let cameraInitStarted = false;
+let handReady = false;
+let faceReady = false;
+let faceLoadPromise = null;
+
+const treeRotation = { x: 0, y: 0 };
+let cameraTargetZ = DEFAULT_CAMERA_POS.z;
+let unwrapProgress = 0;
+let unwrapAudioPlayed = false;
+let twoHandBaseline = null;
+let lastGestureActionAt = 0;
+let lastHandResult = { handCount: 0, gesture: "NONE", primaryPalm: null, twoHandsDistance: null };
+let lastFaceResult = { detected: false };
+let letterAnimToken = 0;
+
+// Pointer / touch interaction state
+let isPointerDown = false;
+let pointerMoved = false;
+let pointerDownTime = 0;
+let lastPointerX = 0;
+let lastPointerY = 0;
+let activePointers = new Map();
+let lastPinchDist = null;
+let isDraggingUnwrapBar = false;
+
+const raycaster = new THREE.Raycaster();
+const pointerNdc = new THREE.Vector2();
+
+function setBanner(text) {
+  statusBanner.textContent = text || "";
+}
+
+function createControlButton(label, onClick, ghost = false) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = ghost ? "gold-btn ghost" : "gold-btn";
+  btn.textContent = label;
+  btn.addEventListener("click", onClick);
+  return btn;
+}
+
+function updateStagePills(stage) {
+  const activeStage = stage === "FREE_PLAY" ? "LETTER" : stage;
+  const activeIdx = STAGE_ORDER.indexOf(activeStage);
+
+  stagePills.forEach((pill) => {
+    const pillStage = pill.dataset.stage;
+    const pillIdx = STAGE_ORDER.indexOf(pillStage);
+    pill.classList.remove("active", "done");
+
+    if (stage === "FREE_PLAY") {
+      pill.classList.add("done");
+    } else if (pillStage === stage) {
+      pill.classList.add("active");
+    } else if (activeIdx > -1 && pillIdx > -1 && pillIdx < activeIdx) {
+      pill.classList.add("done");
+    }
+  });
+}
+
+function updateMuteButton() {
+  btnMute.textContent = audio.muted ? "🔇 静音" : "🔊 音乐";
+}
+
+function tryEnterFullscreen() {
+  try {
+    const el = document.documentElement;
+    if (el.requestFullscreen) {
+      el.requestFullscreen().catch(() => {});
+    } else if (el.webkitRequestFullscreen) {
+      el.webkitRequestFullscreen();
+    }
+  } catch {
+    // Ignore on iPad Safari or restricted contexts
+  }
+}
+
+function toggleFullscreen() {
+  try {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (!fsEl) {
+      tryEnterFullscreen();
+    } else if (document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    } else if (document.webkitExitFullscreen) {
+      document.webkitExitFullscreen();
+    }
+  } catch {
+    // Ignore fullscreen errors
+  }
+}
+
+async function initVisionAsync() {
+  if (cameraInitStarted) return;
+  cameraInitStarted = true;
+
+  const res = await vision.initCamera();
+  cameraAvailable = res.ok;
+  if (res.ok) {
+    webcamEl.style.transform = vision.facingMode === "user" ? "scaleX(-1)" : "none";
+    btnCameraSwitch.classList.remove("hidden");
+    handReady = await vision.initHandLandmarker();
+    if (currentStage === "TREE" || currentStage === "FREE_PLAY") {
+      refreshTreeControls();
+    }
+    if (currentStage === "SCARF") {
+      scarfStage.cameraAvailable = true;
+      ensureFaceLandmarker();
+    }
+  }
+}
+
+function ensureFaceLandmarker() {
+  if (!cameraAvailable || faceReady || faceLoadPromise) return;
+  faceLoadPromise = vision.initFaceLandmarker().then((ok) => {
+    faceReady = ok;
+    faceLoadPromise = null;
+    if (ok && currentStage === "SCARF" && scarfStage.phase === "INTRO") {
+      setBanner("一条为你织好的冬日围巾正在飞来…");
+    }
+  });
+}
+
+function setGiftProgress(p) {
+  const clamped = Math.max(0, Math.min(1, p));
+  unwrapProgress = clamped;
+  unwrapFill.style.width = `${Math.round(clamped * 100)}%`;
+  giftStage.setProgress(clamped);
+
+  if (giftStage.opened && !unwrapAudioPlayed) {
+    unwrapAudioPlayed = true;
+    audio.playUnwrap();
+    unwrapHandle.textContent = "✨ 礼物已开启…";
+    setBanner("金光绽放，你的礼物正在缓缓展开…");
+  }
+}
+
+function refreshTreeControls() {
+  if (currentStage !== "TREE" && currentStage !== "FREE_PLAY") return;
+  hudControls.innerHTML = "";
+
+  const toggleLabel = treeStage.mode === "STARS" ? "聚拢圣诞树" : "散成繁星";
+  hudControls.appendChild(
+    createControlButton(toggleLabel, () => {
+      const next = treeStage.mode === "STARS" ? "TREE" : "STARS";
+      if (next !== "TREE") {
+        treeStage.growing = false;
+        treeStage.growthProgress = 1;
+      }
+      treeStage.setMode(next);
+      audio.playSparkle();
+      refreshTreeControls();
+    }, true)
+  );
+
+  hudControls.appendChild(
+    createControlButton("查看回忆", () => {
+      if (treeStage.mode === "FOCUS") {
+        treeStage.setMode("TREE");
+      } else {
+        treeStage.growing = false;
+        treeStage.growthProgress = 1;
+        treeStage.setMode("FOCUS");
+      }
+      audio.playSparkle();
+      refreshTreeControls();
+    }, true)
+  );
+
+  if (currentStage === "TREE") {
+    hudControls.appendChild(
+      createControlButton("去许愿 →", () => setStage("WISH"))
+    );
+  } else {
+    hudControls.appendChild(
+      createControlButton("戴上围巾试一试", () => setStage("SCARF"), true)
+    );
+    hudControls.appendChild(
+      createControlButton("重读信件", () => setStage("LETTER"), true)
+    );
+    hudControls.appendChild(
+      createControlButton("重新播放", () => resetAndReplay())
+    );
+  }
+
+  if (currentStage === "TREE") {
+    setBanner(
+      handReady
+        ? "挥手散作爱心星空，握拳聚回圣诞树 · 比 OK 或轻触可看照片"
+        : "单指拖动旋转，双指缩放 · 轻触屏幕可放大回忆照片"
+    );
+  } else {
+    setBanner(
+      handReady
+        ? "自由欣赏时光：挥手/握拳/OK 手势依然生效"
+        : "自由欣赏时光：拖动旋转、双指缩放圣诞树与星空"
+    );
+  }
+}
+
+function refreshScarfControls() {
+  if (currentStage !== "SCARF") return;
+  hudControls.innerHTML = "";
+  hudControls.appendChild(
+    createControlButton("拍一张", () => {
+      audio.playShutter();
+      renderFrame();
+      const dataUrl = scarfStage.capturePolaroid(webcamEl, renderer.domElement);
+      polaroidImg.src = dataUrl;
+      btnDownloadPolaroid.href = dataUrl;
+      polaroidModal.classList.remove("hidden");
+    })
+  );
+  hudControls.appendChild(
+    createControlButton("打开信件 →", () => setStage("LETTER"), true)
+  );
+}
+
+function startLetterReveal() {
+  const token = ++letterAnimToken;
+  letterTitle.textContent = GIFT_CONFIG.letterTitle;
+  letterBody.innerHTML = "";
+  letterSign.textContent = "";
+  letterActions.classList.add("hidden");
+  letterOverlay.classList.remove("hidden");
+
+  const lines = Array.isArray(GIFT_CONFIG.letterLines) ? GIFT_CONFIG.letterLines : [];
+  let lineIdx = 0;
+  let charIdx = 0;
+  let currentP = null;
+
+  const step = () => {
+    if (token !== letterAnimToken || currentStage !== "LETTER") return;
+    if (lineIdx >= lines.length) {
+      letterSign.textContent = `—— ${GIFT_CONFIG.senderName}`;
+      letterActions.classList.remove("hidden");
+      return;
+    }
+
+    const line = lines[lineIdx];
+    if (!currentP) {
+      currentP = document.createElement("p");
+      letterBody.appendChild(currentP);
+    }
+
+    if (charIdx < line.length) {
+      currentP.textContent += line[charIdx];
+      charIdx++;
+      setTimeout(step, 42);
+    } else {
+      lineIdx++;
+      charIdx = 0;
+      currentP = null;
+      setTimeout(step, 260);
+    }
+  };
+
+  setTimeout(step, 320);
+}
+
+function exitAllStages() {
+  audio.stopMicBlowDetector();
+  santaStage.exit();
+  wishStage.exit();
+  giftStage.exit();
+  scarfStage.exit();
+
+  unwrapBar.classList.add("hidden");
+  blowMeterWrap.classList.add("hidden");
+  blowMeterFill.style.width = "0%";
+  polaroidModal.classList.add("hidden");
+  letterOverlay.classList.add("hidden");
+  webcamEl.classList.remove("ar-visible");
+  hudControls.innerHTML = "";
+}
+
+export function setStage(nextStage) {
+  if (!STAGES.includes(nextStage)) return;
+
+  letterAnimToken++;
+  exitAllStages();
+  currentStage = nextStage;
+  updateStagePills(nextStage);
+
+  if (nextStage === "OPENING") {
+    openingScreen.classList.remove("hidden");
+    topHud.classList.add("hidden");
+    bottomHud.classList.add("hidden");
+    treeStage.setVisible(false);
+    setBanner("");
+    return;
+  }
+
+  openingScreen.classList.add("hidden");
+  topHud.classList.remove("hidden");
+  bottomHud.classList.remove("hidden");
+
+  if (nextStage === "SANTA") {
+    treeStage.setVisible(false);
+    cameraTargetZ = DEFAULT_CAMERA_POS.z;
+    camera.position.copy(DEFAULT_CAMERA_POS);
+    setBanner("夜空深处，麋鹿雪橇正踏着星尘飞来…");
+    hudControls.appendChild(
+      createControlButton("跳过动画 →", () => setStage("TREE"), true)
+    );
+    santaStage.enter(
+      () => {
+        audio.playSleighBells();
+        setBanner("圣诞老人为你投下一份冬日礼物…");
+      },
+      () => {
+        if (currentStage === "SANTA") {
+          setStage("TREE");
+        }
+      }
+    );
+  } else if (nextStage === "TREE") {
+    treeStage.setVisible(true);
+    treeStage.setStarVisible(true);
+    treeStage.startGrowth();
+    treeRotation.x = 0;
+    treeRotation.y = 0;
+    cameraTargetZ = DEFAULT_CAMERA_POS.z;
+    audio.playSparkle();
+    refreshTreeControls();
+  } else if (nextStage === "WISH") {
+    treeStage.setVisible(true);
+    treeStage.setMode("TREE");
+    treeStage.setStarVisible(false);
+    treeRotation.x = 0;
+    cameraTargetZ = 42;
+
+    blowMeterWrap.classList.remove("hidden");
+    blowMeterFill.style.width = "0%";
+    setBanner("闭上眼睛许个愿吧，对着麦克风吹气或轻触蜡烛熄灭");
+    hudControls.appendChild(
+      createControlButton("吹灭蜡烛", () => wishStage.extinguish())
+    );
+
+    wishStage.enter({
+      onExtinguished: () => {
+        audio.playBlowOut();
+        audio.stopMicBlowDetector();
+        blowMeterWrap.classList.add("hidden");
+        setBanner("心愿已随星火升空，生日快乐 & 圣诞快乐！");
+        hudControls.innerHTML = "";
+      },
+      onFireworkBoom: () => {
+        audio.playFirework();
+      },
+      onComplete: () => {
+        if (currentStage === "WISH") {
+          setStage("GIFT");
+        }
+      }
+    });
+
+    audio.startMicBlowDetector(
+      () => wishStage.extinguish(),
+      (energy) => {
+        wishStage.setBlowEnergy(energy);
+        blowMeterFill.style.width = `${Math.round(energy * 100)}%`;
+      }
+    ).then((micOk) => {
+      if (!micOk && currentStage === "WISH" && !wishStage.extinguished) {
+        blowMeterWrap.classList.add("hidden");
+        setBanner("默许下心愿，轻触蜡烛或点击按钮吹灭它");
+      }
+    });
+  } else if (nextStage === "GIFT") {
+    treeStage.setVisible(true);
+    treeStage.setStarVisible(true);
+    treeStage.setMode("STARS");
+    cameraTargetZ = DEFAULT_CAMERA_POS.z;
+
+    unwrapProgress = 0;
+    unwrapAudioPlayed = false;
+    twoHandBaseline = null;
+    unwrapFill.style.width = "0%";
+    unwrapHandle.textContent = "🎀 向右拖动丝带拆开";
+    unwrapBar.classList.remove("hidden");
+
+    setBanner(
+      handReady
+        ? "双手向两侧推开，或向右滑动丝带拆开礼物"
+        : "向右滑动丝带，或横向滑动屏幕拆开礼物"
+    );
+
+    hudControls.appendChild(
+      createControlButton("直接拆开礼物 🎁", () => setGiftProgress(1), true)
+    );
+
+    giftStage.enter(() => {
+      if (currentStage === "GIFT") {
+        setStage("SCARF");
+      }
+    });
+  } else if (nextStage === "SCARF") {
+    treeStage.setVisible(true);
+    treeStage.setStarVisible(true);
+    treeStage.setMode("TREE");
+    cameraTargetZ = DEFAULT_CAMERA_POS.z;
+
+    setBanner("一条为你织好的冬日围巾正在从礼盒飞出…");
+    ensureFaceLandmarker();
+
+    scarfStage.enter({
+      cameraAvailable,
+      onPhaseChange: (phase) => {
+        if (currentStage !== "SCARF") return;
+        if (phase === "AR") {
+          setBanner("把脸对准镜头试试，即可佩戴围巾");
+        } else if (phase === "AR_FALLBACK") {
+          setBanner("把脸对准镜头试试，即可佩戴围巾");
+        } else {
+          setBanner("为你展开专属冬日围巾 · 拍一张纪念照吧");
+        }
+        refreshScarfControls();
+      }
+    });
+  } else if (nextStage === "LETTER") {
+    treeStage.setVisible(true);
+    treeStage.setStarVisible(false);
+    treeStage.setMode("STARS");
+    cameraTargetZ = DEFAULT_CAMERA_POS.z;
+    setBanner("");
+    startLetterReveal();
+  } else if (nextStage === "FREE_PLAY") {
+    treeStage.setVisible(true);
+    treeStage.setStarVisible(true);
+    treeStage.setMode("TREE");
+    cameraTargetZ = DEFAULT_CAMERA_POS.z;
+    audio.playSparkle();
+    refreshTreeControls();
+  }
+}
+
+export function resetAndReplay() {
+  setStage("SANTA");
+}
+
+// Photo upload handler
+fileInput.addEventListener("change", (e) => {
+  const files = Array.from(e.target.files || []);
+  if (!files.length) return;
+  const loader = new THREE.TextureLoader();
+
+  files.forEach((file) => {
+    const objectUrl = URL.createObjectURL(file);
+    loader.load(
+      objectUrl,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        treeStage.addPhotoTexture(tex);
+        URL.revokeObjectURL(objectUrl);
+      },
+      undefined,
+      () => URL.revokeObjectURL(objectUrl)
+    );
+  });
+
+  audio.playSparkle();
+  setBanner(`已添加 ${files.length} 张回忆照片到圣诞树上`);
+  fileInput.value = "";
+});
+
+// Top HUD buttons
+btnMute.addEventListener("click", () => {
+  audio.unlock();
+  audio.toggleMute();
+  updateMuteButton();
+});
+
+btnFullscreen.addEventListener("click", () => {
+  toggleFullscreen();
+});
+
+btnCameraSwitch.addEventListener("click", async () => {
+  const res = await vision.switchCamera();
+  cameraAvailable = res.ok;
+  if (res.ok) {
+    webcamEl.style.transform = vision.facingMode === "user" ? "scaleX(-1)" : "none";
+  }
+});
+
+// Polaroid & Letter modal actions
+btnRetake.addEventListener("click", () => {
+  polaroidModal.classList.add("hidden");
+});
+
+btnToLetter.addEventListener("click", () => {
+  polaroidModal.classList.add("hidden");
+  setStage("LETTER");
+});
+
+btnFreePlay.addEventListener("click", () => {
+  letterOverlay.classList.add("hidden");
+  setStage("FREE_PLAY");
+});
+
+btnReplay.addEventListener("click", () => {
+  resetAndReplay();
+});
+
+// Opening start button
+btnStart.addEventListener("click", () => {
+  audio.unlock();
+  updateMuteButton();
+  tryEnterFullscreen();
+  setStage(initialOverrideStage || "SANTA");
+  initVisionAsync();
+});
+
+// Unwrap slider pointer drag
+function updateUnwrapFromPointer(clientX) {
+  const rect = unwrapTrack.getBoundingClientRect();
+  if (rect.width <= 0) return;
+  const ratio = (clientX - rect.left) / rect.width;
+  setGiftProgress(Math.max(unwrapProgress, ratio));
+}
+
+unwrapTrack.addEventListener("pointerdown", (e) => {
+  if (currentStage !== "GIFT") return;
+  isDraggingUnwrapBar = true;
+  unwrapTrack.setPointerCapture?.(e.pointerId);
+  updateUnwrapFromPointer(e.clientX);
+});
+
+unwrapTrack.addEventListener("pointermove", (e) => {
+  if (!isDraggingUnwrapBar || currentStage !== "GIFT") return;
+  updateUnwrapFromPointer(e.clientX);
+});
+
+unwrapTrack.addEventListener("pointerup", () => {
+  isDraggingUnwrapBar = false;
+});
+
+unwrapTrack.addEventListener("pointercancel", () => {
+  isDraggingUnwrapBar = false;
+});
+
+// Canvas pointer, tap, drag & pinch-zoom interactions
+function handleCanvasTap(clientX, clientY) {
+  if (currentStage === "WISH") {
+    wishStage.extinguish();
+    return;
+  }
+
+  if (currentStage !== "TREE" && currentStage !== "FREE_PLAY") return;
+
+  if (treeStage.mode === "FOCUS") {
+    treeStage.setMode("TREE");
+    audio.playSparkle();
+    refreshTreeControls();
+    return;
+  }
+
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointerNdc, camera);
+
+  const hits = raycaster.intersectObjects(treeStage.photoMeshGroup.children, true);
+  if (hits.length > 0) {
+    let targetGroup = hits[0].object;
+    while (targetGroup.parent && targetGroup.parent !== treeStage.photoMeshGroup) {
+      targetGroup = targetGroup.parent;
+    }
+    if (targetGroup.parent === treeStage.photoMeshGroup) {
+      treeStage.mode = "FOCUS";
+      treeStage.focusTarget = targetGroup;
+      audio.playSparkle();
+      refreshTreeControls();
+      return;
+    }
+  }
+
+  treeStage.setMode("FOCUS");
+  audio.playSparkle();
+  refreshTreeControls();
+}
+
+canvasContainer.addEventListener("pointerdown", (e) => {
+  if (!audio.started && currentStage !== "OPENING") {
+    audio.unlock();
+    updateMuteButton();
+  }
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  if (activePointers.size === 1) {
+    isPointerDown = true;
+    pointerMoved = false;
+    pointerDownTime = performance.now();
+    lastPointerX = e.clientX;
+    lastPointerY = e.clientY;
+    lastPinchDist = null;
+  } else if (activePointers.size === 2) {
+    isPointerDown = false;
+    const pts = Array.from(activePointers.values());
+    lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  }
+});
+
+canvasContainer.addEventListener("pointermove", (e) => {
+  if (!activePointers.has(e.pointerId)) return;
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  if (activePointers.size === 2) {
+    if (currentStage !== "TREE" && currentStage !== "FREE_PLAY") return;
+    const pts = Array.from(activePointers.values());
+    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    if (lastPinchDist !== null) {
+      const delta = dist - lastPinchDist;
+      cameraTargetZ = THREE.MathUtils.clamp(cameraTargetZ - delta * 0.08, 24, 64);
+    }
+    lastPinchDist = dist;
+    pointerMoved = true;
+    return;
+  }
+
+  if (!isPointerDown) return;
+  const dx = e.clientX - lastPointerX;
+  const dy = e.clientY - lastPointerY;
+  lastPointerX = e.clientX;
+  lastPointerY = e.clientY;
+
+  if (Math.hypot(dx, dy) > 2) {
+    pointerMoved = true;
+  }
+
+  if (currentStage === "TREE" || currentStage === "FREE_PLAY") {
+    treeRotation.y += dx * 0.0065;
+    treeRotation.x = THREE.MathUtils.clamp(treeRotation.x + dy * 0.0045, -0.55, 0.55);
+  } else if (currentStage === "GIFT") {
+    const deltaProgress = Math.abs(dx) / Math.max(220, window.innerWidth * 0.42);
+    setGiftProgress(unwrapProgress + deltaProgress);
+  }
+});
+
+function releasePointer(e) {
+  const wasSingleTap =
+    activePointers.size === 1 &&
+    !pointerMoved &&
+    performance.now() - pointerDownTime < 280;
+
+  activePointers.delete(e.pointerId);
+  if (activePointers.size < 2) {
+    lastPinchDist = null;
+  }
+  if (activePointers.size === 0) {
+    isPointerDown = false;
+  }
+
+  if (wasSingleTap) {
+    handleCanvasTap(e.clientX, e.clientY);
+  }
+}
+
+canvasContainer.addEventListener("pointerup", releasePointer);
+canvasContainer.addEventListener("pointercancel", releasePointer);
+
+canvasContainer.addEventListener(
+  "wheel",
+  (e) => {
+    if (currentStage !== "TREE" && currentStage !== "FREE_PLAY") return;
+    e.preventDefault();
+    cameraTargetZ = THREE.MathUtils.clamp(cameraTargetZ + e.deltaY * 0.03, 24, 64);
+  },
+  { passive: false }
+);
+
+// Resize handling
+window.addEventListener("resize", () => {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  bloomPass.resolution.set(w, h);
+});
+
+// Vision & gesture processing per frame
+function processVisionFrame(now) {
+  if (!vision.isVideoReady()) return;
+  if (webcamEl.currentTime === vision.lastVideoTime) return;
+  vision.lastVideoTime = webcamEl.currentTime;
+
+  if (currentStage === "SCARF" && scarfStage.phase === "AR" && faceReady) {
+    try {
+      lastFaceResult = vision.detectFaceNeck(now);
+    } catch {
+      lastFaceResult = { detected: false };
+    }
+    return;
+  }
+
+  if (
+    handReady &&
+    (currentStage === "TREE" || currentStage === "FREE_PLAY" || currentStage === "GIFT")
+  ) {
+    try {
+      lastHandResult = vision.detectHands(now);
+    } catch {
+      return;
+    }
+
+    if (currentStage === "TREE" || currentStage === "FREE_PLAY") {
+      if (lastHandResult.gesture === "WAVE" && now - lastGestureActionAt > 950) {
+        lastGestureActionAt = now;
+        treeStage.setMode("STARS");
+        audio.playSparkle();
+        refreshTreeControls();
+      } else if (lastHandResult.gesture === "FIST" && now - lastGestureActionAt > 950) {
+        lastGestureActionAt = now;
+        treeStage.setMode("TREE");
+        audio.playSparkle();
+        refreshTreeControls();
+      } else if (lastHandResult.gesture === "OK" && now - lastGestureActionAt > 1100) {
+        lastGestureActionAt = now;
+        treeStage.setMode(treeStage.mode === "FOCUS" ? "TREE" : "FOCUS");
+        audio.playSparkle();
+        refreshTreeControls();
+      } else if (lastHandResult.gesture === "PALM" && lastHandResult.primaryPalm && !isPointerDown) {
+        treeRotation.y += (lastHandResult.primaryPalm.x * 1.4 - treeRotation.y) * 0.04;
+        treeRotation.x += (-lastHandResult.primaryPalm.y * 0.35 - treeRotation.x) * 0.04;
+      }
+    } else if (currentStage === "GIFT" && lastHandResult.twoHandsDistance !== null) {
+      if (twoHandBaseline === null) {
+        twoHandBaseline = Math.min(lastHandResult.twoHandsDistance, 0.24);
+      }
+      const mapped = (lastHandResult.twoHandsDistance - twoHandBaseline) / 0.36;
+      setGiftProgress(Math.max(unwrapProgress, mapped));
+    }
+  }
+}
+
+// Render helper respecting critical AR alpha rule
+function renderFrame() {
+  const isLiveAr = scarfStage.isLiveArShowing();
+
+  if (isLiveAr) {
+    webcamEl.classList.add("ar-visible");
+    treeStage.setVisible(false);
+    renderer.setClearAlpha(0);
+    scene.background = null;
+    scene.fog = null;
+    renderer.render(scene, camera);
+  } else {
+    webcamEl.classList.remove("ar-visible");
+    if (currentStage === "SCARF") {
+      treeStage.setVisible(true);
+    }
+    scene.background = DARK_BG;
+    scene.fog = DARK_FOG;
+    renderer.setClearAlpha(1);
+    composer.render();
+  }
+}
+
+// Main animation loop
+let lastFrameTime = performance.now();
+let fpsSmooth = 60;
+let lastDebugUpdate = 0;
+
+function animate(now) {
+  requestAnimationFrame(animate);
+
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
+  lastFrameTime = now;
+  fpsSmooth = fpsSmooth * 0.9 + (1 / dt) * 0.1;
+
+  camera.position.z += (cameraTargetZ - camera.position.z) * Math.min(1, dt * 6);
+  camera.lookAt(0, DEFAULT_CAMERA_POS.y, 0);
+
+  processVisionFrame(now);
+
+  if (currentStage === "SANTA") {
+    santaStage.update(dt);
+  }
+  if (treeStage.root.visible) {
+    const autoRot =
+      currentStage === "TREE" || currentStage === "FREE_PLAY"
+        ? isPointerDown
+          ? 0
+          : 0.25
+        : 0.16;
+    treeStage.update(dt, camera, treeRotation, autoRot);
+  }
+  if (currentStage === "WISH") {
+    wishStage.update(dt);
+  }
+  if (currentStage === "GIFT") {
+    giftStage.update(dt);
+  }
+  if (currentStage === "SCARF") {
+    scarfStage.cameraAvailable = cameraAvailable;
+    scarfStage.update(dt, lastFaceResult, camera);
+  }
+
+  renderFrame();
+
+  if (debugMode && now - lastDebugUpdate > 120) {
+    lastDebugUpdate = now;
+    debugPanel.textContent = [
+      `stage: ${currentStage}`,
+      `fps: ${fpsSmooth.toFixed(1)}`,
+      `cam: ${cameraAvailable ? vision.facingMode : "off"}`,
+      `handReady: ${handReady} | hands: ${lastHandResult.handCount} (${lastHandResult.gesture})`,
+      `faceReady: ${faceReady} | face: ${Boolean(lastFaceResult?.detected)}`,
+      `scarfPhase: ${scarfStage.phase} | arLive: ${scarfStage.isLiveArShowing()}`,
+      `treeMode: ${treeStage.mode} | camZ: ${camera.position.z.toFixed(1)}`,
+      `unwrap: ${(unwrapProgress * 100).toFixed(0)}% | blow: ${(wishStage.blowEnergy * 100).toFixed(0)}%`
+    ].join("\n");
+  }
+}
+
+requestAnimationFrame(animate);
+
+// If URL specifies ?stage=..., enter directly (audio/camera unlock on first interaction)
+if (initialOverrideStage) {
+  setStage(initialOverrideStage);
+  initVisionAsync();
+}

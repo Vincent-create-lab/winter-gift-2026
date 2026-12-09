@@ -1,0 +1,498 @@
+import * as THREE from "three";
+import { createCandyCaneTexture, createMemoryCardTexture } from "../textures.js";
+
+// 第 2 幕 & 第 7 幕：圣诞树生长点亮 + 精致光尘与柔和雪花 + 挥手散落成繁星与 3D 爱心星座 + 握拳聚拢成树
+export class TreeStage {
+  constructor(scene, glowTexture) {
+    this.scene = scene;
+    this.glowTex = glowTexture;
+
+    this.root = new THREE.Group();
+    this.mainGroup = new THREE.Group();
+    this.snowGroup = new THREE.Group();
+    this.bgStarGroup = new THREE.Group();
+    this.photoMeshGroup = new THREE.Group();
+    this.heartLines = null;
+    this.treeStar = null;
+
+    this.root.add(this.bgStarGroup);
+    this.root.add(this.snowGroup);
+    this.root.add(this.mainGroup);
+    this.mainGroup.add(this.photoMeshGroup);
+    this.scene.add(this.root);
+
+    this.particles = [];
+    this.mode = "TREE"; // 'TREE' | 'STARS' | 'FOCUS'
+    this.focusTarget = null;
+    this.growthProgress = 0;
+    this.growing = false;
+    this.heartLineOpacity = 0;
+    this.elapsed = 0;
+
+    this.config = {
+      treeHeight: 20,
+      treeRadius: 6.8,
+      ornamentCount: 520,
+      dustCount: 420,
+      snowCount: 850
+    };
+
+    this._buildSkyBackdrop();
+    this._buildSnow();
+    this._buildTreeParticles();
+    this._buildHeartConstellationLines();
+  }
+
+  _buildSkyBackdrop() {
+    const count = 320;
+    const positions = [];
+    const colors = [];
+    for (let i = 0; i < count; i++) {
+      const r = 45 + Math.random() * 55;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      positions.push(
+        r * Math.sin(phi) * Math.cos(theta),
+        r * Math.sin(phi) * Math.sin(theta) * 0.7 + 10,
+        -Math.abs(r * Math.cos(phi)) - 10
+      );
+      const warm = Math.random() > 0.35;
+      colors.push(warm ? 1.0 : 0.82, warm ? 0.91 : 0.9, warm ? 0.72 : 1.0);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    const mat = new THREE.PointsMaterial({
+      map: this.glowTex,
+      size: 0.85,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    this.bgStarGroup.add(new THREE.Points(geo, mat));
+  }
+
+  _buildSnow() {
+    const geo = new THREE.BufferGeometry();
+    const verts = [];
+    for (let i = 0; i < this.config.snowCount; i++) {
+      verts.push(
+        (Math.random() - 0.5) * 90,
+        (Math.random() - 0.5) * 70,
+        (Math.random() - 0.5) * 70
+      );
+    }
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+    const mat = new THREE.PointsMaterial({
+      map: this.glowTex,
+      color: 0xfff8eb,
+      size: 0.55,
+      transparent: true,
+      opacity: 0.75,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    this.snowPoints = new THREE.Points(geo, mat);
+    this.snowGroup.add(this.snowPoints);
+  }
+
+  _buildTreeParticles() {
+    const caneTex = createCandyCaneTexture();
+    const sphereGeo = new THREE.SphereGeometry(0.42, 24, 24);
+    const boxGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+    const crystalGeo = new THREE.OctahedronGeometry(0.36, 0);
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, -0.45, 0),
+      new THREE.Vector3(0, 0.25, 0),
+      new THREE.Vector3(0.1, 0.45, 0),
+      new THREE.Vector3(0.28, 0.35, 0)
+    ]);
+    const candyGeo = new THREE.TubeGeometry(curve, 16, 0.07, 8, false);
+
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xf4cf76,
+      metalness: 0.95,
+      roughness: 0.14,
+      envMapIntensity: 1.8,
+      emissive: 0x3b2a06,
+      emissiveIntensity: 0.35
+    });
+    const roseGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xeeb09b,
+      metalness: 0.88,
+      roughness: 0.2,
+      emissive: 0x331410,
+      emissiveIntensity: 0.25
+    });
+    const greenMat = new THREE.MeshStandardMaterial({
+      color: 0x0a3018,
+      metalness: 0.22,
+      roughness: 0.65,
+      emissive: 0x03180a,
+      emissiveIntensity: 0.35
+    });
+    const redMat = new THREE.MeshPhysicalMaterial({
+      color: 0x991124,
+      metalness: 0.25,
+      roughness: 0.2,
+      clearcoat: 1.0,
+      emissive: 0x2c0308
+    });
+    const candyMat = new THREE.MeshStandardMaterial({ map: caneTex, roughness: 0.35 });
+    const lightMat = new THREE.MeshBasicMaterial({ color: 0xffe5a8 });
+
+    // 生成螺旋爱心星座上的关键坐标（54 颗星星连成浪漫爱心）
+    this.heartVertices = [];
+    const heartCount = 54;
+    for (let i = 0; i < heartCount; i++) {
+      const a = (i / heartCount) * Math.PI * 2;
+      const hx = 16 * Math.pow(Math.sin(a), 3);
+      const hy = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a);
+      this.heartVertices.push(new THREE.Vector3(hx * 0.62, hy * 0.62 + 3.2, Math.sin(a * 3) * 1.4));
+    }
+
+    for (let i = 0; i < this.config.ornamentCount; i++) {
+      const r = Math.random();
+      let mesh, type;
+      if (i < heartCount) {
+        mesh = new THREE.Mesh(crystalGeo, lightMat);
+        type = "HEART_STAR";
+      } else if (r < 0.34) {
+        mesh = new THREE.Mesh(boxGeo, greenMat);
+        type = "BOX";
+      } else if (r < 0.58) {
+        mesh = new THREE.Mesh(boxGeo, goldMat);
+        type = "GOLD_BOX";
+      } else if (r < 0.78) {
+        mesh = new THREE.Mesh(sphereGeo, goldMat);
+        type = "GOLD_SPHERE";
+      } else if (r < 0.9) {
+        mesh = new THREE.Mesh(sphereGeo, roseGoldMat);
+        type = "ROSE_SPHERE";
+      } else if (r < 0.96) {
+        mesh = new THREE.Mesh(sphereGeo, redMat);
+        type = "RED";
+      } else {
+        mesh = new THREE.Mesh(candyGeo, candyMat);
+        type = "CANE";
+      }
+
+      const scale = type === "HEART_STAR" ? 0.52 : 0.38 + Math.random() * 0.45;
+      mesh.scale.setScalar(scale);
+      mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      this.mainGroup.add(mesh);
+
+      const p = this._createParticleRecord(mesh, type, scale, i < heartCount ? i : -1);
+      this.particles.push(p);
+    }
+
+    // 围绕树身的螺旋暖金灯带（140 颗小灯珠）
+    const fairyGeo = new THREE.SphereGeometry(0.14, 10, 10);
+    const fairyMat = new THREE.MeshBasicMaterial({ color: 0xffe49e });
+    const fairyCount = 140;
+    for (let i = 0; i < fairyCount; i++) {
+      const t = i / (fairyCount - 1);
+      const y = t * this.config.treeHeight - this.config.treeHeight / 2;
+      const radius = this.config.treeRadius * (1 - t) + 0.35;
+      const angle = t * Math.PI * 14;
+      const mesh = new THREE.Mesh(fairyGeo, fairyMat);
+      this.mainGroup.add(mesh);
+      const p = this._createParticleRecord(mesh, "FAIRY", 1.0, -1);
+      p.posTree.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+      this.particles.push(p);
+    }
+
+    // 光尘粒子
+    const dustGeo = new THREE.OctahedronGeometry(0.09, 0);
+    const dustMat = new THREE.MeshBasicMaterial({ color: 0xffe8b6, transparent: true, opacity: 0.85 });
+    for (let i = 0; i < this.config.dustCount; i++) {
+      const mesh = new THREE.Mesh(dustGeo, dustMat);
+      const s = 0.6 + Math.random() * 0.9;
+      mesh.scale.setScalar(s);
+      this.mainGroup.add(mesh);
+      this.particles.push(this._createParticleRecord(mesh, "DUST", s, -1, true));
+    }
+
+    // 树顶八角星
+    const starGeo = new THREE.OctahedronGeometry(1.25, 0);
+    const starMat = new THREE.MeshStandardMaterial({
+      color: 0xffe89e,
+      emissive: 0xffb833,
+      emissiveIntensity: 1.15,
+      metalness: 0.95,
+      roughness: 0.05
+    });
+    this.treeStar = new THREE.Mesh(starGeo, starMat);
+    this.treeStar.position.set(0, this.config.treeHeight / 2 + 1.35, 0);
+    this.mainGroup.add(this.treeStar);
+  }
+
+  _createParticleRecord(mesh, type, baseScale, heartIdx = -1, isDust = false) {
+    const h = this.config.treeHeight;
+    const halfH = h / 2;
+    const t = Math.pow(Math.random(), 0.82);
+    const y = t * h - halfH;
+    let rMax = this.config.treeRadius * (1.0 - t);
+    if (rMax < 0.45) rMax = 0.45;
+    const angle = t * 48 * Math.PI + Math.random() * Math.PI;
+    const r = rMax * (0.78 + Math.random() * 0.42);
+    const posTree = new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r);
+
+    let posStars;
+    if (heartIdx >= 0 && this.heartVertices[heartIdx]) {
+      posStars = this.heartVertices[heartIdx].clone();
+    } else {
+      // 散落成深邃广阔的繁星夜空
+      const sr = isDust ? 18 + Math.random() * 24 : 14 + Math.random() * 22;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      posStars = new THREE.Vector3(
+        sr * Math.sin(phi) * Math.cos(theta) * 1.35,
+        sr * Math.sin(phi) * Math.sin(theta) * 0.85 + 2.5,
+        sr * Math.cos(phi) - 6
+      );
+    }
+
+    return {
+      mesh,
+      type,
+      isDust,
+      isHeartStar: heartIdx >= 0,
+      baseScale,
+      posTree,
+      posStars,
+      spin: new THREE.Vector3(
+        (Math.random() - 0.5) * 1.4,
+        (Math.random() - 0.5) * 1.4,
+        (Math.random() - 0.5) * 1.4
+      )
+    };
+  }
+
+  _buildHeartConstellationLines() {
+    const pts = [];
+    for (let i = 0; i < this.heartVertices.length; i++) {
+      const a = this.heartVertices[i];
+      const b = this.heartVertices[(i + 1) % this.heartVertices.length];
+      pts.push(a, b);
+    }
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xf4cf76,
+      transparent: true,
+      opacity: 0
+    });
+    this.heartLines = new THREE.LineSegments(geo, mat);
+    this.mainGroup.add(this.heartLines);
+  }
+
+  loadPhotos(photoConfigs = []) {
+    // 清理已有照片粒子
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      if (this.particles[i].type === "PHOTO") {
+        this.photoMeshGroup.remove(this.particles[i].mesh);
+        this.particles.splice(i, 1);
+      }
+    }
+
+    if (!photoConfigs.length) {
+      const defaults = [
+        { title: "HAPPY", sub: "BIRTHDAY", color: "#f0cf85" },
+        { title: "MERRY", sub: "CHRISTMAS", color: "#e9a79d" },
+        { title: "2026", sub: "FOR YOU", color: "#ffe7ab" }
+      ];
+      defaults.forEach((d) => {
+        this.addPhotoTexture(createMemoryCardTexture(d.title, d.sub, d.color));
+      });
+      return;
+    }
+
+    const loader = new THREE.TextureLoader();
+    photoConfigs.forEach((item) => {
+      const src = typeof item === "string" ? item : item.src;
+      if (!src) return;
+      loader.load(src, (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        this.addPhotoTexture(tex);
+      });
+    });
+  }
+
+  addPhotoTexture(texture) {
+    const frameGeo = new THREE.BoxGeometry(1.48, 1.68, 0.06);
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: 0xf0cf85,
+      metalness: 0.92,
+      roughness: 0.14
+    });
+    const frame = new THREE.Mesh(frameGeo, frameMat);
+
+    const photoGeo = new THREE.PlaneGeometry(1.26, 1.26);
+    const photoMat = new THREE.MeshBasicMaterial({ map: texture });
+    const photo = new THREE.Mesh(photoGeo, photoMat);
+    photo.position.set(0, 0.08, 0.04);
+
+    const group = new THREE.Group();
+    group.add(frame, photo);
+    group.scale.setScalar(0.82);
+
+    this.photoMeshGroup.add(group);
+    const record = this._createParticleRecord(group, "PHOTO", 0.82, -1, false);
+    // 让照片分布在中层表面便于观赏
+    const t = 0.22 + Math.random() * 0.52;
+    const y = t * this.config.treeHeight - this.config.treeHeight / 2;
+    const r = this.config.treeRadius * (1 - t) + 0.55;
+    const a = Math.random() * Math.PI * 2;
+    record.posTree.set(Math.cos(a) * r, y, Math.sin(a) * r);
+    if (this.growing) {
+      group.position.set(record.posTree.x, -10, record.posTree.z);
+    } else {
+      group.position.copy(record.posTree);
+    }
+    this.particles.push(record);
+  }
+
+  startGrowth() {
+    this.mode = "TREE";
+    this.focusTarget = null;
+    this.growthProgress = 0;
+    this.growing = true;
+    this.heartLineOpacity = 0;
+    this.particles.forEach((p) => {
+      p.mesh.position.set(p.posTree.x * 0.3, -10, p.posTree.z * 0.3);
+      p.mesh.scale.setScalar(0.01);
+    });
+    if (this.treeStar) {
+      this.treeStar.scale.setScalar(0.01);
+      this.treeStar.visible = true;
+    }
+  }
+
+  setMode(mode) {
+    if (mode === "STARS") {
+      this.mode = "STARS";
+      this.focusTarget = null;
+    } else if (mode === "TREE") {
+      this.mode = "TREE";
+      this.focusTarget = null;
+    } else if (mode === "FOCUS") {
+      const photos = this.particles.filter((p) => p.type === "PHOTO");
+      if (photos.length) {
+        this.mode = "FOCUS";
+        this.focusTarget = photos[Math.floor(Math.random() * photos.length)].mesh;
+      }
+    }
+  }
+
+  setStarVisible(visible) {
+    if (this.treeStar) {
+      this.treeStar.visible = visible;
+    }
+  }
+
+  setVisible(visible) {
+    this.root.visible = visible;
+  }
+
+  update(dt, camera, rotation, autoRotateSpeed = 0.25) {
+    if (!this.root.visible) return;
+    this.elapsed += dt;
+
+    if (this.growing) {
+      this.growthProgress = Math.min(1, this.growthProgress + dt / 2.2);
+      if (this.growthProgress >= 1) this.growing = false;
+    }
+    const growEase = 1 - Math.pow(1 - this.growthProgress, 3);
+
+    this.mainGroup.rotation.y = rotation.y;
+    this.mainGroup.rotation.x = rotation.x;
+    if (this.mode === "STARS") {
+      // 爱心星座正面朝向用户
+      rotation.y += (0 - rotation.y) * Math.min(1, dt * 2.2);
+      rotation.x += (0 - rotation.x) * Math.min(1, dt * 2.2);
+    } else if (autoRotateSpeed !== 0) {
+      rotation.y += autoRotateSpeed * dt;
+    }
+
+    const invMain = new THREE.Matrix4().copy(this.mainGroup.matrixWorld).invert();
+    const desiredFocusWorld = new THREE.Vector3(0, 1.5, camera.position.z - 18);
+
+    for (const p of this.particles) {
+      let target;
+      if (this.growing) {
+        const yTarget = THREE.MathUtils.lerp(-10, p.posTree.y, growEase);
+        const xzScale = 0.2 + 0.8 * growEase;
+        target = new THREE.Vector3(p.posTree.x * xzScale, yTarget, p.posTree.z * xzScale);
+      } else if (this.mode === "STARS") {
+        target = p.posStars;
+      } else if (this.mode === "FOCUS") {
+        if (p.mesh === this.focusTarget) {
+          target = desiredFocusWorld.clone().applyMatrix4(invMain);
+        } else {
+          target = p.posStars;
+        }
+      } else {
+        target = p.posTree;
+      }
+
+      const speed = this.growing ? 6.5 : p.mesh === this.focusTarget ? 5.2 : 2.6;
+      p.mesh.position.lerp(target, Math.min(1, speed * dt));
+
+      if (this.mode === "STARS") {
+        p.mesh.rotation.x += p.spin.x * dt;
+        p.mesh.rotation.y += p.spin.y * dt;
+      } else if (this.mode === "FOCUS" && p.mesh === this.focusTarget) {
+        p.mesh.lookAt(camera.position);
+      } else {
+        p.mesh.rotation.x = THREE.MathUtils.lerp(p.mesh.rotation.x, 0, dt * 2);
+        p.mesh.rotation.z = THREE.MathUtils.lerp(p.mesh.rotation.z, 0, dt * 2);
+        p.mesh.rotation.y += 0.45 * dt;
+      }
+
+      let s = p.baseScale;
+      if (this.growing) {
+        s = p.baseScale * growEase;
+      } else if (p.isDust) {
+        s = p.baseScale * (0.7 + 0.5 * Math.sin(this.elapsed * 3.5 + p.mesh.id));
+        if (this.mode === "TREE") s *= 0.65;
+      } else if (p.isHeartStar && this.mode === "STARS") {
+        s = p.baseScale * (1.25 + 0.25 * Math.sin(this.elapsed * 4 + p.mesh.id));
+      } else if (this.mode === "STARS" && p.type === "PHOTO") {
+        s = p.baseScale * 1.9;
+      } else if (this.mode === "FOCUS") {
+        s = p.mesh === this.focusTarget ? 4.2 : p.baseScale * 0.7;
+      }
+      p.mesh.scale.lerp(new THREE.Vector3(s, s, s), Math.min(1, 5 * dt));
+    }
+
+    if (this.treeStar) {
+      const starTargetScale = this.mode === "STARS" ? 0.01 : growEase;
+      this.treeStar.scale.lerp(new THREE.Vector3(starTargetScale, starTargetScale, starTargetScale), Math.min(1, 4 * dt));
+      this.treeStar.rotation.y += dt * 1.1;
+    }
+
+    // 爱心星座连线淡入淡出
+    if (this.heartLines) {
+      const lineTarget = this.mode === "STARS" ? 0.62 : 0;
+      this.heartLineOpacity += (lineTarget - this.heartLineOpacity) * Math.min(1, dt * 2.2);
+      this.heartLines.material.opacity = this.heartLineOpacity;
+      this.heartLines.visible = this.heartLineOpacity > 0.01;
+    }
+
+    // 雪花飘落
+    const posArr = this.snowPoints.geometry.attributes.position.array;
+    for (let i = 0; i < posArr.length; i += 3) {
+      posArr[i + 1] -= dt * (1.1 + ((i % 7) * 0.2));
+      posArr[i] += Math.sin(i * 0.07 + this.elapsed * 1.5) * dt * 0.35;
+      if (posArr[i + 1] < -35) {
+        posArr[i + 1] = 35;
+        posArr[i] = (Math.random() - 0.5) * 90;
+        posArr[i + 2] = (Math.random() - 0.5) * 70;
+      }
+    }
+    this.snowPoints.geometry.attributes.position.needsUpdate = true;
+    this.bgStarGroup.rotation.y = Math.sin(this.elapsed * 0.06) * 0.05;
+  }
+}

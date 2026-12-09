@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Happy Birthday &amp; Merry Christmas</title>
+  <link rel="stylesheet" href="./src/styles.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/three.module.js",
+      "three/addons/": "./vendor/three/addons/",
+      "@mediapipe/tasks-vision": "./vendor/mediapipe/vision_bundle.mjs"
+    }
+  }
+  </script>
+</head>
+<body>
+  <!-- 前置/后置摄像头视频层（仅第 5 幕 AR 穿戴时显示并镜像） -->
+  <video id="webcam" autoplay playsinline muted></video>
+
+  <!-- WebGL 3D 画布容器 -->
+  <div id="canvas-container"></div>
+
+  <!-- 开启页（解锁 iPad 音频、摄像头/麦克风与全屏） -->
+  <section id="opening-screen" class="overlay-screen">
+    <div class="opening-stars" aria-hidden="true"></div>
+    <div class="opening-card">
+      <div class="opening-badge">2026 · WINTER GIFT</div>
+      <h2 id="opening-recipient" class="opening-to">To 亲爱的你</h2>
+      <p id="opening-line" class="opening-sub">有一份礼物正在路上…</p>
+      <button id="btn-start" class="gold-btn primary-pulse" type="button">轻触开启</button>
+      <p class="opening-tip">建议横屏放置 · 开启声音体验更佳 · 画面仅在本地处理</p>
+    </div>
+  </section>
+
+  <!-- 顶部常驻 HUD -->
+  <header id="top-hud" class="hidden">
+    <div class="hud-left">
+      <h1 id="main-title" class="brand-title">Happy Birthday &amp; Merry Christmas</h1>
+      <div id="stage-pills" class="stage-pills" aria-label="体验进度">
+        <span data-stage="SANTA" class="pill">雪橇来信</span>
+        <span data-stage="TREE" class="pill">星愿圣诞树</span>
+        <span data-stage="WISH" class="pill">许愿时刻</span>
+        <span data-stage="GIFT" class="pill">拆礼物</span>
+        <span data-stage="SCARF" class="pill">冬日围巾</span>
+        <span data-stage="LETTER" class="pill">一封信</span>
+      </div>
+    </div>
+    <div class="hud-actions">
+      <label id="upload-label" class="icon-pill hidden" title="添加照片">
+        <span>＋ 照片</span>
+        <input id="file-input" type="file" multiple accept="image/*">
+      </label>
+      <button id="btn-camera-switch" class="icon-pill hidden" type="button" title="切换摄像头">切换镜头</button>
+      <button id="btn-mute" class="icon-pill" type="button" title="声音开关">🔊 音乐</button>
+      <button id="btn-fullscreen" class="icon-pill" type="button" title="全屏">⛶ 全屏</button>
+    </div>
+  </header>
+
+  <!-- 底部幕间交互控制栏 -->
+  <footer id="bottom-hud" class="hidden">
+    <div id="status-banner" class="status-banner"></div>
+
+    <!-- Stage 4 拆礼物滑动条（手势+触摸双通道） -->
+    <div id="unwrap-bar" class="unwrap-bar hidden">
+      <div class="unwrap-track" id="unwrap-track">
+        <div class="unwrap-fill" id="unwrap-fill"></div>
+        <div class="unwrap-handle" id="unwrap-handle">🎀 向右拖动丝带拆开</div>
+      </div>
+    </div>
+
+    <!-- Stage 3 麦克风吹气能量条 -->
+    <div id="blow-meter-wrap" class="blow-meter-wrap hidden">
+      <span class="blow-label">吹气感应</span>
+      <div class="blow-meter"><div id="blow-meter-fill" class="blow-meter-fill"></div></div>
+    </div>
+
+    <div id="hud-controls" class="hud-controls"></div>
+  </footer>
+
+  <!-- 拍立得纪念照弹窗（Stage 6） -->
+  <section id="polaroid-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="polaroid-dialog">
+      <img id="polaroid-img" alt="冬日纪念拍立得">
+      <p class="polaroid-tip">iPad 上可长按上方照片直接保存到相册</p>
+      <div class="polaroid-actions">
+        <button id="btn-retake" class="gold-btn ghost" type="button">再拍一张</button>
+        <a id="btn-download-polaroid" class="gold-btn ghost" download="winter-gift-2026.png">下载图片</a>
+        <button id="btn-to-letter" class="gold-btn" type="button">打开信件 →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 结尾一封信（Stage 7） -->
+  <section id="letter-overlay" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <article class="letter-card">
+      <div class="letter-ornament">✦</div>
+      <h2 id="letter-title" class="letter-title"></h2>
+      <div id="letter-body" class="letter-body"></div>
+      <div id="letter-sign" class="letter-sign"></div>
+      <div class="letter-actions hidden" id="letter-actions">
+        <button id="btn-free-play" class="gold-btn ghost" type="button">欣赏圣诞树</button>
+        <button id="btn-replay" class="gold-btn" type="button">重新播放</button>
+      </div>
+    </article>
+  </section>
+
+  <!-- ?debug=1 调试面板 -->
+  <aside id="debug-panel" class="debug-panel hidden"></aside>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
