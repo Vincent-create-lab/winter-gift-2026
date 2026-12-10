@@ -1,4 +1,121 @@
-// Web Audio 八音盒背景音乐 + 关键节点音效 + 麦克风吹蜡烛感应
+// Web Audio + 原生 <audio> PCM WAV 八音盒循环（确保 iPad/iPhone Safari 轻触即响）+ 吹蜡烛麦克风感应
+
+function writeAscii(view, offset, text) {
+  for (let i = 0; i < text.length; i++) {
+    view.setUint8(offset + i, text.charCodeAt(i));
+  }
+}
+
+function createMusicBoxWavUrl() {
+  const sampleRate = 22050;
+  // ~18 秒无缝循环的温暖八音盒旋律（C 大调生日祝福 + 冬夜分解和弦伴奏）
+  const notes = [
+    { f: 392.0, bass: 196.0, d: 0.44 },
+    { f: 392.0, bass: 0, d: 0.44 },
+    { f: 440.0, bass: 261.63, d: 0.78 },
+    { f: 392.0, bass: 329.63, d: 0.78 },
+    { f: 523.25, bass: 261.63, d: 0.78 },
+    { f: 493.88, bass: 246.94, d: 1.32 },
+
+    { f: 329.63, bass: 196.0, d: 0.46 },
+    { f: 392.0, bass: 0, d: 0.46 },
+    { f: 523.25, bass: 261.63, d: 0.88 },
+
+    { f: 392.0, bass: 196.0, d: 0.44 },
+    { f: 392.0, bass: 0, d: 0.44 },
+    { f: 440.0, bass: 293.66, d: 0.78 },
+    { f: 392.0, bass: 246.94, d: 0.78 },
+    { f: 587.33, bass: 293.66, d: 0.78 },
+    { f: 523.25, bass: 261.63, d: 1.32 },
+
+    { f: 293.66, bass: 196.0, d: 0.46 },
+    { f: 392.0, bass: 0, d: 0.46 },
+    { f: 493.88, bass: 246.94, d: 0.88 },
+
+    { f: 392.0, bass: 261.63, d: 0.44 },
+    { f: 392.0, bass: 0, d: 0.44 },
+    { f: 783.99, bass: 329.63, d: 0.78 },
+    { f: 659.25, bass: 261.63, d: 0.78 },
+    { f: 523.25, bass: 174.61, d: 0.78 },
+    { f: 493.88, bass: 220.0, d: 0.78 },
+    { f: 440.0, bass: 174.61, d: 1.18 },
+
+    { f: 698.46, bass: 174.61, d: 0.44 },
+    { f: 698.46, bass: 0, d: 0.44 },
+    { f: 659.25, bass: 261.63, d: 0.78 },
+    { f: 523.25, bass: 196.0, d: 0.78 },
+    { f: 587.33, bass: 246.94, d: 0.78 },
+    { f: 523.25, bass: 261.63, d: 1.54 }
+  ];
+
+  const totalSec = notes.reduce((acc, n) => acc + n.d, 0);
+  const totalSamples = Math.floor(totalSec * sampleRate);
+  const mix = new Float32Array(totalSamples);
+
+  const addCelestaVoice = (startSec, freq, amp, decaySec) => {
+    const startIdx = Math.floor(startSec * sampleRate);
+    const len = Math.floor(decaySec * sampleRate);
+    const w1 = 2 * Math.PI * freq;
+    const w2 = 2 * Math.PI * freq * 2;
+    const w3 = 2 * Math.PI * freq * 3;
+
+    for (let i = 0; i < len; i++) {
+      const idx = startIdx + i;
+      if (idx >= totalSamples) break;
+      const t = i / sampleRate;
+      const env = Math.min(1, t / 0.012) * Math.exp(-t * (3.1 / decaySec));
+      const wave =
+        Math.sin(w1 * t) * 0.72 +
+        Math.sin(w2 * t) * 0.21 * Math.exp(-t * 2.5) +
+        Math.sin(w3 * t) * 0.07 * Math.exp(-t * 4.2);
+      mix[idx] += wave * amp * env;
+    }
+  };
+
+  let cursorSec = 0;
+  for (const n of notes) {
+    addCelestaVoice(cursorSec, n.f, 0.38, Math.max(1.25, n.d + 0.65));
+    if (n.bass > 0) {
+      addCelestaVoice(cursorSec, n.bass, 0.16, Math.max(1.6, n.d + 0.9));
+    }
+    cursorSec += n.d;
+  }
+
+  // 头尾平滑淡入淡出，避免循环接缝咔哒声
+  const edgeSamples = Math.floor(0.03 * sampleRate);
+  for (let i = 0; i < edgeSamples; i++) {
+    const k = i / edgeSamples;
+    mix[i] *= k;
+    mix[totalSamples - 1 - i] *= k;
+  }
+
+  const buffer = new ArrayBuffer(44 + totalSamples * 2);
+  const view = new DataView(buffer);
+  writeAscii(view, 0, "RIFF");
+  view.setUint32(4, 36 + totalSamples * 2, true);
+  writeAscii(view, 8, "WAVE");
+  writeAscii(view, 12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(view, 36, "data");
+  view.setUint32(40, totalSamples * 2, true);
+
+  let offset = 44;
+  for (let i = 0; i < totalSamples; i++) {
+    const sample = Math.max(-0.96, Math.min(0.96, mix[i]));
+    view.setInt16(offset, Math.round(sample * 32767), true);
+    offset += 2;
+  }
+
+  const blob = new Blob([buffer], { type: "audio/wav" });
+  return URL.createObjectURL(blob);
+}
+
 export class GiftAudio {
   constructor(bgmUrl = "") {
     this.bgmUrl = bgmUrl;
@@ -6,38 +123,87 @@ export class GiftAudio {
     this.masterGain = null;
     this.muted = false;
     this.started = false;
-    this.bgmTimer = null;
-    this.bgmEl = null;
     this.micStream = null;
     this.micTimer = null;
+
+    // 预先生成本地八音盒 WAV，确保在点击手势内同步 .play() 100% 在 iOS/iPadOS 生效
+    this.fallbackWavUrl = createMusicBoxWavUrl();
+    this.bgmEl = new Audio();
+    this.bgmEl.loop = true;
+    this.bgmEl.preload = "auto";
+    this.bgmEl.volume = 0.72;
+    this.bgmEl.setAttribute("playsinline", "");
+    this.bgmEl.setAttribute("webkit-playsinline", "");
+
+    if (this.bgmUrl) {
+      this.bgmEl.src = this.bgmUrl;
+      this.bgmEl.addEventListener(
+        "error",
+        () => {
+          if (this.bgmEl.src !== this.fallbackWavUrl) {
+            this.bgmEl.src = this.fallbackWavUrl;
+            if (this.started && !this.muted) {
+              this.bgmEl.play().catch(() => {});
+            }
+          }
+        },
+        { once: true }
+      );
+    } else {
+      this.bgmEl.src = this.fallbackWavUrl;
+    }
   }
 
   unlock() {
-    if (!this.ctx) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return false;
-      this.ctx = new AudioCtx();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.72;
-      this.masterGain.connect(this.ctx.destination);
+    this.started = true;
+
+    // 1) 同步播放原生 <audio> 八音盒（iOS Safari 静音键之外最稳妥的通道）
+    try {
+      this.bgmEl.muted = this.muted;
+      const playPromise = this.bgmEl.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => {});
+      }
+    } catch {
+      // Ignore
     }
-    if (this.ctx.state === "suspended") {
-      this.ctx.resume().catch(() => {});
+
+    // 2) 同步解锁 Web Audio 上下文用于实时音效
+    try {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return true;
+        this.ctx = new AudioCtx();
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.value = this.muted ? 0 : 0.92;
+        this.masterGain.connect(this.ctx.destination);
+      }
+      if (this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+      // 播放 1 帧无声缓冲完成 iOS Web Audio 解锁
+      const buf = this.ctx.createBuffer(1, 1, 22050);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(this.ctx.destination);
+      src.start(0);
+    } catch {
+      // Ignore
     }
-    if (!this.started) {
-      this.started = true;
-      this._startBgm();
-    }
+
     return true;
   }
 
   setMuted(muted) {
     this.muted = Boolean(muted);
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.72, this.ctx.currentTime, 0.05);
-    }
     if (this.bgmEl) {
       this.bgmEl.muted = this.muted;
+      if (!this.muted && this.started && this.bgmEl.paused) {
+        this.bgmEl.play().catch(() => {});
+      }
+    }
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.92, this.ctx.currentTime, 0.04);
     }
   }
 
@@ -46,57 +212,11 @@ export class GiftAudio {
     return this.muted;
   }
 
-  _startBgm() {
-    if (this.bgmUrl) {
-      const audio = new Audio(this.bgmUrl);
-      audio.loop = true;
-      audio.volume = 0.45;
-      audio.muted = this.muted;
-      audio.play().catch(() => this._startMusicBoxLoop());
-      this.bgmEl = audio;
-      return;
-    }
-    this._startMusicBoxLoop();
-  }
-
-  _startMusicBoxLoop() {
-    // 温暖柔和的八音盒循环旋律（融合冬夜摇篮曲与生日祝福音程，C 大调）
-    const notes = [
-      // 小节 1: G4 G4 A4 G4 C5 B4
-      { f: 392.0, d: 0.42 }, { f: 392.0, d: 0.42 }, { f: 440.0, d: 0.78 },
-      { f: 392.0, d: 0.78 }, { f: 523.25, d: 0.78 }, { f: 493.88, d: 1.35 },
-      // 柔和分解和弦呼吸
-      { f: 329.63, d: 0.48 }, { f: 392.0, d: 0.48 }, { f: 523.25, d: 0.9 },
-      // 小节 2: G4 G4 A4 G4 D5 C5
-      { f: 392.0, d: 0.42 }, { f: 392.0, d: 0.42 }, { f: 440.0, d: 0.78 },
-      { f: 392.0, d: 0.78 }, { f: 587.33, d: 0.78 }, { f: 523.25, d: 1.35 },
-      { f: 293.66, d: 0.48 }, { f: 392.0, d: 0.48 }, { f: 493.88, d: 0.95 },
-      // 小节 3: G4 G4 G5 E5 C5 B4 A4
-      { f: 392.0, d: 0.42 }, { f: 392.0, d: 0.42 }, { f: 783.99, d: 0.78 },
-      { f: 659.25, d: 0.78 }, { f: 523.25, d: 0.78 }, { f: 493.88, d: 0.78 }, { f: 440.0, d: 1.25 },
-      // 小节 4: F5 F5 E5 C5 D5 C5
-      { f: 698.46, d: 0.42 }, { f: 698.46, d: 0.42 }, { f: 659.25, d: 0.78 },
-      { f: 523.25, d: 0.78 }, { f: 587.33, d: 0.78 }, { f: 523.25, d: 1.65 }
-    ];
-
-    let idx = 0;
-    const step = () => {
-      if (!this.ctx || !this.started) return;
-      const n = notes[idx % notes.length];
-      idx++;
-      if (!this.muted && this.ctx.state === "running") {
-        this._playCelestaNote(n.f, 0.11, 1.55);
-        if (idx % 3 === 1) {
-          this._playCelestaNote(n.f * 0.5, 0.05, 1.9);
-        }
-      }
-      this.bgmTimer = setTimeout(step, n.d * 1000);
-    };
-    this.bgmTimer = setTimeout(step, 350);
-  }
-
-  _playCelestaNote(freq, peakGain = 0.14, decay = 1.4) {
+  _playCelestaNote(freq, peakGain = 0.34, decay = 1.2) {
     if (!this.ctx || !this.masterGain) return;
+    if (this.ctx.state === "suspended") {
+      this.ctx.resume().catch(() => {});
+    }
     const now = this.ctx.currentTime;
     const osc1 = this.ctx.createOscillator();
     const osc2 = this.ctx.createOscillator();
@@ -108,7 +228,7 @@ export class GiftAudio {
     osc2.frequency.setValueAtTime(freq * 2, now);
 
     const g2 = this.ctx.createGain();
-    g2.gain.setValueAtTime(0.18, now);
+    g2.gain.setValueAtTime(0.22, now);
     osc2.connect(g2);
     g2.connect(gain);
     osc1.connect(gain);
@@ -127,21 +247,21 @@ export class GiftAudio {
   playSleighBells() {
     if (!this.ctx || this.muted) return;
     [1318.5, 1567.98, 2093.0, 2637.02].forEach((f, i) => {
-      setTimeout(() => this._playCelestaNote(f, 0.09, 0.7), i * 85);
+      setTimeout(() => this._playCelestaNote(f, 0.32, 0.75), i * 85);
     });
   }
 
   playSparkle() {
     if (!this.ctx || this.muted) return;
     [784, 987.77, 1174.66, 1567.98].forEach((f, i) => {
-      setTimeout(() => this._playCelestaNote(f, 0.08, 0.6), i * 55);
+      setTimeout(() => this._playCelestaNote(f, 0.3, 0.65), i * 55);
     });
   }
 
   playBlowOut() {
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
-    const bufferSize = this.ctx.sampleRate * 0.45;
+    const bufferSize = Math.floor(this.ctx.sampleRate * 0.45);
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {
@@ -157,7 +277,7 @@ export class GiftAudio {
 
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.24, now + 0.06);
+    gain.gain.linearRampToValueAtTime(0.42, now + 0.06);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
 
     noise.connect(filter);
@@ -184,7 +304,7 @@ export class GiftAudio {
     filter.frequency.exponentialRampToValueAtTime(220, now + 0.55);
 
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.25, now);
+    gain.gain.setValueAtTime(0.45, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
 
     src.connect(filter);
@@ -193,14 +313,14 @@ export class GiftAudio {
     src.start(now);
 
     [1046.5, 1318.5, 1568].forEach((f, i) => {
-      setTimeout(() => this._playCelestaNote(f, 0.08, 0.9), 80 + i * 70);
+      setTimeout(() => this._playCelestaNote(f, 0.3, 0.9), 80 + i * 70);
     });
   }
 
   playUnwrap() {
     if (!this.ctx || this.muted) return;
     [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => {
-      setTimeout(() => this._playCelestaNote(f, 0.12, 1.15), i * 65);
+      setTimeout(() => this._playCelestaNote(f, 0.36, 1.15), i * 65);
     });
   }
 
@@ -212,7 +332,7 @@ export class GiftAudio {
     osc.type = "triangle";
     osc.frequency.setValueAtTime(1800, now);
     osc.frequency.exponentialRampToValueAtTime(420, now + 0.07);
-    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.setValueAtTime(0.38, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
     osc.connect(gain);
     gain.connect(this.masterGain);
@@ -241,7 +361,6 @@ export class GiftAudio {
       this.micTimer = setInterval(() => {
         if (!this.micStream) return;
         analyser.getByteFrequencyData(data);
-        // 吹气主要集中在低中频（bin 2 ~ 32）
         let sum = 0;
         for (let i = 2; i < 32; i++) sum += data[i];
         const avg = sum / 30;

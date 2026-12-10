@@ -1,4 +1,16 @@
-import { FilesetResolver, HandLandmarker, FaceLandmarker } from "@mediapipe/tasks-vision";
+// 懒加载 MediaPipe Vision，按域名自动选择高速 CDN（GitHub Pages）或本地离线包（localhost / 自建服务器）
+
+const isGithubPages =
+  typeof window !== "undefined" && window.location.hostname.endsWith(".github.io");
+
+const isIOS =
+  typeof navigator !== "undefined" &&
+  (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+
+const isMobile =
+  typeof navigator !== "undefined" &&
+  (isIOS || /Mobi|Android/i.test(navigator.userAgent));
 
 function withTimeout(promise, ms, label) {
   return Promise.race([
@@ -22,7 +34,8 @@ export class MediaVision {
   constructor(videoEl) {
     this.video = videoEl;
     this.stream = null;
-    this.facingMode = "user"; // iPad 支架横屏优先前置摄像头
+    this.facingMode = "user"; // iPad / 手机优先前置摄像头
+    this.mpModule = null;
     this.vision = null;
     this.handLandmarker = null;
     this.faceLandmarker = null;
@@ -31,6 +44,16 @@ export class MediaVision {
     this.waveAccumulator = 0;
     this.lastWaveTime = 0;
     this.smoothedNeck = null;
+
+    this.lastHandTick = 0;
+    this.lastFaceTick = 0;
+    this.cachedHandResult = {
+      handCount: 0,
+      gesture: "NONE",
+      primaryPalm: null,
+      twoHandsDistance: null
+    };
+    this.cachedFaceResult = { detected: false };
   }
 
   stopCamera() {
@@ -49,11 +72,15 @@ export class MediaVision {
     }
     try {
       this.stopCamera();
+      this.video.setAttribute("playsinline", "");
+      this.video.setAttribute("webkit-playsinline", "");
+      this.video.muted = true;
+
       this.stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: this.facingMode,
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: isMobile ? 640 : 1280 },
+          height: { ideal: isMobile ? 480 : 720 },
           frameRate: { ideal: 30 }
         },
         audio: false
@@ -82,48 +109,97 @@ export class MediaVision {
     return await this.initCamera(false);
   }
 
+  async _loadMediaPipeModule() {
+    if (this.mpModule) return this.mpModule;
+    if (isGithubPages) {
+      try {
+        this.mpModule = await withTimeout(
+          import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/vision_bundle.mjs"),
+          18000,
+          "MediaPipe CDN bundle"
+        );
+        return this.mpModule;
+      } catch {
+        // 回退到仓库本地 vendor 包
+      }
+    }
+    this.mpModule = await withTimeout(
+      import("../vendor/mediapipe/vision_bundle.mjs"),
+      30000,
+      "MediaPipe local bundle"
+    );
+    return this.mpModule;
+  }
+
   async _ensureVision() {
     if (this.vision) return this.vision;
+    const { FilesetResolver } = await this._loadMediaPipeModule();
+    if (isGithubPages) {
+      try {
+        this.vision = await withTimeout(
+          FilesetResolver.forVisionTasks(
+            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
+          ),
+          60000,
+          "MediaPipe CDN WASM"
+        );
+        return this.vision;
+      } catch {
+        // 回退到本地 wasm
+      }
+    }
     this.vision = await withTimeout(
       FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm"),
-      15000,
-      "MediaPipe WASM"
+      60000,
+      "MediaPipe local WASM"
     );
     return this.vision;
+  }
+
+  async _createLandmarkerWithFallback(LandmarkerClass, optionsBase, modelFile) {
+    const vision = await this._ensureVision();
+    const candidates = isGithubPages
+      ? [
+          `https://cdn.jsdelivr.net/gh/Vincent-create-lab/winter-gift-2026@main/vendor/mediapipe/models/${modelFile}`,
+          `./vendor/mediapipe/models/${modelFile}`
+        ]
+      : [`./vendor/mediapipe/models/${modelFile}`];
+
+    const delegates = isIOS ? ["CPU"] : ["GPU", "CPU"];
+
+    for (const modelAssetPath of candidates) {
+      for (const delegate of delegates) {
+        try {
+          const timeoutMs = delegate === "GPU" ? 8000 : 60000;
+          return await withTimeout(
+            LandmarkerClass.createFromOptions(vision, {
+              ...optionsBase,
+              baseOptions: {
+                modelAssetPath,
+                delegate
+              }
+            }),
+            timeoutMs,
+            `${modelFile} (${delegate})`
+          );
+        } catch {
+          // 尝试下一个 delegate 或模型路径
+        }
+      }
+    }
+    return null;
   }
 
   async initHandLandmarker() {
     if (this.handLandmarker) return true;
     try {
-      const vision = await this._ensureVision();
-      try {
-        this.handLandmarker = await withTimeout(
-          HandLandmarker.createFromOptions(vision, {
-            baseOptions: {
-              modelAssetPath: "./vendor/mediapipe/models/hand_landmarker.task",
-              delegate: "GPU"
-            },
-            runningMode: "VIDEO",
-            numHands: 2
-          }),
-          15000,
-          "HandLandmarker GPU"
-        );
-      } catch {
-        this.handLandmarker = await withTimeout(
-          HandLandmarker.createFromOptions(vision, {
-            baseOptions: {
-              modelAssetPath: "./vendor/mediapipe/models/hand_landmarker.task",
-              delegate: "CPU"
-            },
-            runningMode: "VIDEO",
-            numHands: 2
-          }),
-          15000,
-          "HandLandmarker CPU"
-        );
-      }
-      return true;
+      const { HandLandmarker } = await this._loadMediaPipeModule();
+      this.handLandmarker = await this._createLandmarkerWithFallback(
+        HandLandmarker,
+        { runningMode: "VIDEO", numHands: 2 },
+        "hand_landmarker.task"
+      );
+      return Boolean(this.handLandmarker);
     } catch {
       return false;
     }
@@ -132,35 +208,13 @@ export class MediaVision {
   async initFaceLandmarker() {
     if (this.faceLandmarker) return true;
     try {
-      const vision = await this._ensureVision();
-      try {
-        this.faceLandmarker = await withTimeout(
-          FaceLandmarker.createFromOptions(vision, {
-            baseOptions: {
-              modelAssetPath: "./vendor/mediapipe/models/face_landmarker.task",
-              delegate: "GPU"
-            },
-            runningMode: "VIDEO",
-            numFaces: 1
-          }),
-          15000,
-          "FaceLandmarker GPU"
-        );
-      } catch {
-        this.faceLandmarker = await withTimeout(
-          FaceLandmarker.createFromOptions(vision, {
-            baseOptions: {
-              modelAssetPath: "./vendor/mediapipe/models/face_landmarker.task",
-              delegate: "CPU"
-            },
-            runningMode: "VIDEO",
-            numFaces: 1
-          }),
-          15000,
-          "FaceLandmarker CPU"
-        );
-      }
-      return true;
+      const { FaceLandmarker } = await this._loadMediaPipeModule();
+      this.faceLandmarker = await this._createLandmarkerWithFallback(
+        FaceLandmarker,
+        { runningMode: "VIDEO", numFaces: 1 },
+        "face_landmarker.task"
+      );
+      return Boolean(this.faceLandmarker);
     } catch {
       return false;
     }
@@ -174,17 +228,28 @@ export class MediaVision {
     if (!this.handLandmarker || !this.isVideoReady()) {
       return { handCount: 0, gesture: "NONE", primaryPalm: null, twoHandsDistance: null };
     }
+    if (isIOS && now - this.lastHandTick < 55) {
+      return this.cachedHandResult;
+    }
+    this.lastHandTick = now;
+
     const res = this.handLandmarker.detectForVideo(this.video, now);
     const hands = res?.landmarks || [];
     if (!hands.length) {
       this.prevPalm = null;
       this.waveAccumulator *= 0.85;
-      return { handCount: 0, gesture: "NONE", primaryPalm: null, twoHandsDistance: null };
+      this.cachedHandResult = {
+        handCount: 0,
+        gesture: "NONE",
+        primaryPalm: null,
+        twoHandsDistance: null
+      };
+      return this.cachedHandResult;
     }
 
     const lm = hands[0];
-    // 镜像自拍下翻转 X，使手向右挥动对应画面向右
-    const palmX = (1 - lm[9].x - 0.5) * 2;
+    const isMirrored = this.facingMode === "user";
+    const palmX = ((isMirrored ? 1 - lm[9].x : lm[9].x) - 0.5) * 2;
     const palmY = (lm[9].y - 0.5) * 2;
     const primaryPalm = { x: palmX, y: palmY };
 
@@ -204,7 +269,7 @@ export class MediaVision {
     this.prevPalm = primaryPalm;
 
     if (curledCount <= 1 && !isOk) {
-      this.waveAccumulator = this.waveAccumulator * 0.72 + movement;
+      this.waveAccumulator = this.waveAccumulator * 0.75 + movement;
     } else {
       this.waveAccumulator *= 0.6;
     }
@@ -214,7 +279,7 @@ export class MediaVision {
       gesture = "OK";
     } else if (curledCount >= 3) {
       gesture = "FIST";
-    } else if (this.waveAccumulator > 0.28 && now - this.lastWaveTime > 900) {
+    } else if (this.waveAccumulator > 0.17 && now - this.lastWaveTime > 800) {
       this.lastWaveTime = now;
       this.waveAccumulator = 0;
       gesture = "WAVE";
@@ -229,22 +294,29 @@ export class MediaVision {
       twoHandsDistance = Math.hypot(p0.x - p1.x, p0.y - p1.y);
     }
 
-    return {
+    this.cachedHandResult = {
       handCount: hands.length,
       gesture,
       primaryPalm,
       twoHandsDistance
     };
+    return this.cachedHandResult;
   }
 
   detectFaceNeck(now) {
     if (!this.faceLandmarker || !this.isVideoReady()) {
       return { detected: false };
     }
+    if (isIOS && now - this.lastFaceTick < 55) {
+      return this.cachedFaceResult;
+    }
+    this.lastFaceTick = now;
+
     const res = this.faceLandmarker.detectForVideo(this.video, now);
     const face = res?.faceLandmarks?.[0];
     if (!face) {
-      return { detected: false };
+      this.cachedFaceResult = { detected: false };
+      return this.cachedFaceResult;
     }
 
     const chin = face[152];
@@ -255,11 +327,11 @@ export class MediaVision {
     const faceHeight = Math.hypot(chin.x - forehead.x, chin.y - forehead.y);
     const faceWidth = Math.hypot(rightCheek.x - leftCheek.x, rightCheek.y - leftCheek.y);
 
-    // 颈部中心位于下巴下方约 0.36 * 脸高（镜像前置视图需 1 - x）
     const isMirrored = this.facingMode === "user";
     const rawNeckX = isMirrored ? 1 - chin.x : chin.x;
     const rawNeckY = chin.y + faceHeight * 0.36;
-    const rawRoll = Math.atan2(rightCheek.y - leftCheek.y, rightCheek.x - leftCheek.x) * (isMirrored ? -1 : 1);
+    const rawRoll =
+      Math.atan2(rightCheek.y - leftCheek.y, rightCheek.x - leftCheek.x) * (isMirrored ? -1 : 1);
 
     const next = {
       neckX: rawNeckX,
@@ -280,9 +352,10 @@ export class MediaVision {
       this.smoothedNeck.roll += (next.roll - this.smoothedNeck.roll) * a;
     }
 
-    return {
+    this.cachedFaceResult = {
       detected: true,
       ...this.smoothedNeck
     };
+    return this.cachedFaceResult;
   }
 }

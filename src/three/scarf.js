@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { createScarfTexture } from "../textures.js";
 
-// 第 5 & 6 幕：围巾从礼物盒飘出绕圣诞树盘旋 → 飞向镜头 → 前置摄像头 AR 戴到脖子上（3 秒保底切换 3D 展示）→ 拍立得纪念照
+// 第 5 & 6 幕：围巾从礼物盒飘出绕圣诞树盘旋 → 飞向镜头 → 前置摄像头 AR 戴到脖子上（无阻塞保底 + 手指微调）→ 拍立得纪念照
 export class ScarfStage {
   constructor(scene, glowTexture, config) {
     this.scene = scene;
@@ -14,17 +14,23 @@ export class ScarfStage {
 
     this.scarfTex = createScarfTexture(config.scarfTexture, config.scarfMonogram);
     this.phase = "INTRO"; // 'INTRO' | 'AR' | 'SHOWCASE'
+    this.cameraAvailable = false;
     this.elapsed = 0;
     this.noFaceTimer = 0;
     this.arDetectedEver = false;
+    this.fallbackNotified = false;
     this.trailParticles = [];
+
+    // 允许用户在 AR 画面上手指微调围巾位置和大小
+    this.manualOffsetX = 0;
+    this.manualOffsetY = 0;
+    this.manualScale = 1.0;
 
     this._buildShowcaseScarf();
     this._buildArNeckScarf();
   }
 
   _buildShowcaseScarf() {
-    // 展示用长围巾带状网格（48x10 分段，可实时弯折成绕树飘带或镜头前优雅展开造型）
     this.introGeo = new THREE.PlaneGeometry(11.5, 2.1, 48, 8);
     this.introBasePos = Float32Array.from(this.introGeo.attributes.position.array);
 
@@ -42,18 +48,16 @@ export class ScarfStage {
   }
 
   _buildArNeckScarf() {
-    // AR 佩戴专用围巾组件：U 形环绕颈部领圈 + 左右两段自然垂坠飘带（含流苏与绣字）
     this.arGroup = new THREE.Group();
     this.arGroup.visible = false;
 
     const scarfMat = new THREE.MeshStandardMaterial({
       map: this.scarfTex,
-      roughness: 0.78,
-      metalness: 0.05,
+      roughness: 0.74,
+      metalness: 0.06,
       side: THREE.DoubleSide
     });
 
-    // 颈圈弧形环绕
     const collarPoints = [];
     for (let i = 0; i <= 20; i++) {
       const a = (i / 20) * Math.PI * 1.35 - Math.PI * 0.675;
@@ -63,7 +67,6 @@ export class ScarfStage {
     const collarMesh = new THREE.Mesh(new THREE.TubeGeometry(collarCurve, 32, 0.36, 16, false), scarfMat);
     this.arGroup.add(collarMesh);
 
-    // 左侧垂坠尾端（较长）
     this.tailLeftGeo = new THREE.PlaneGeometry(0.92, 2.75, 8, 22);
     this.tailLeftBase = Float32Array.from(this.tailLeftGeo.attributes.position.array);
     this.tailLeft = new THREE.Mesh(this.tailLeftGeo, scarfMat);
@@ -71,7 +74,6 @@ export class ScarfStage {
     this.tailLeft.rotation.z = 0.08;
     this.arGroup.add(this.tailLeft);
 
-    // 右侧垂坠尾端（前搭、露出绣字）
     this.tailRightGeo = new THREE.PlaneGeometry(0.95, 2.25, 8, 18);
     this.tailRightBase = Float32Array.from(this.tailRightGeo.attributes.position.array);
     this.tailRight = new THREE.Mesh(this.tailRightGeo, scarfMat);
@@ -79,7 +81,6 @@ export class ScarfStage {
     this.tailRight.rotation.z = -0.1;
     this.arGroup.add(this.tailRight);
 
-    // 金色流苏装饰
     const fringeMat = new THREE.MeshStandardMaterial({ color: 0xebd08c, roughness: 0.6 });
     [-0.52, 0.46].forEach((tx, idx) => {
       const ty = idx === 0 ? -2.88 : -2.38;
@@ -95,14 +96,22 @@ export class ScarfStage {
   }
 
   enter({ cameraAvailable, onPhaseChange }) {
-    this.cameraAvailable = cameraAvailable;
+    this.cameraAvailable = Boolean(cameraAvailable);
     this.onPhaseChange = onPhaseChange;
     this.phase = "INTRO";
     this.elapsed = 0;
     this.noFaceTimer = 0;
     this.arDetectedEver = false;
+    this.fallbackNotified = false;
+    this.manualOffsetX = 0;
+    this.manualOffsetY = 0;
+    this.manualScale = 1.0;
+
     this.introScarf.visible = true;
     this.arGroup.visible = false;
+    this.arGroup.position.set(0, -2.6, 20);
+    this.arGroup.scale.setScalar(2.4);
+    this.arGroup.rotation.set(0, 0, 0);
     this.group.visible = true;
     this._clearTrail();
   }
@@ -120,16 +129,64 @@ export class ScarfStage {
     }
   }
 
+  // 只要处于 AR 阶段且摄像头已就绪，立即开启真实镜像视频预览，不再陷入死锁等待
+  isCameraPreviewActive() {
+    return this.group.visible && this.phase === "AR" && this.cameraAvailable;
+  }
+
+  isLiveArShowing() {
+    return this.isCameraPreviewActive();
+  }
+
+  enableArCamera() {
+    this.cameraAvailable = true;
+    if (this.phase !== "INTRO") {
+      this.phase = "AR";
+      this.noFaceTimer = 0;
+      this.fallbackNotified = false;
+      this.introScarf.visible = false;
+      this.arGroup.visible = true;
+      this.arGroup.position.set(this.manualOffsetX, -2.6 + this.manualOffsetY, 20);
+      this.arGroup.scale.setScalar(2.4 * this.manualScale);
+      if (this.onPhaseChange) this.onPhaseChange("AR");
+    }
+  }
+
+  toggleArOrShowcase() {
+    if (!this.cameraAvailable || this.phase === "INTRO") return this.phase;
+    if (this.phase === "AR") {
+      this.phase = "SHOWCASE";
+      this.arGroup.visible = false;
+      this.introScarf.visible = true;
+    } else {
+      this.phase = "AR";
+      this.noFaceTimer = 0;
+      this.fallbackNotified = false;
+      this.introScarf.visible = false;
+      this.arGroup.visible = true;
+    }
+    if (this.onPhaseChange) this.onPhaseChange(this.phase);
+    return this.phase;
+  }
+
+  nudgeArScarf(dx, dy) {
+    this.manualOffsetX = THREE.MathUtils.clamp(this.manualOffsetX + dx, -10, 10);
+    this.manualOffsetY = THREE.MathUtils.clamp(this.manualOffsetY + dy, -8, 8);
+  }
+
+  scaleArScarf(factor) {
+    this.manualScale = THREE.MathUtils.clamp(this.manualScale * factor, 0.55, 2.2);
+  }
+
   _deformIntroScarf(mode, t) {
     const pos = this.introGeo.attributes.position;
     const base = this.introBasePos;
     for (let i = 0; i < pos.count; i++) {
       const bx = base[i * 3];
       const by = base[i * 3 + 1];
-      const u = (bx + 5.75) / 11.5; // 0..1
+      const u = (bx + 5.75) / 11.5;
 
       if (mode === "INTRO") {
-        // 围绕圣诞树向上盘旋的优雅波浪
         const spiralAngle = u * Math.PI * 1.9 + t * Math.PI * 2.2;
         const radius = THREE.MathUtils.lerp(4.6, 2.8, t) + Math.sin(u * Math.PI) * 1.2;
         const height = THREE.MathUtils.lerp(-5.5, 4.0, t) + (u - 0.5) * 4.5;
@@ -138,7 +195,6 @@ export class ScarfStage {
         const ny = height + by * 0.85 + Math.sin(u * 6 + this.elapsed * 4) * 0.25;
         pos.setXYZ(i, nx, ny, nz);
       } else {
-        // 3D 保底展示：舒展的丝绸 S 形微风飘动
         const waveZ = Math.sin(u * Math.PI * 2.2 - this.elapsed * 2.1) * 1.15;
         const waveY = Math.cos(u * Math.PI * 1.6 + this.elapsed * 1.5) * 0.55;
         const twist = Math.sin(u * Math.PI + this.elapsed * 0.9) * 0.25;
@@ -168,17 +224,12 @@ export class ScarfStage {
     });
   }
 
-  isLiveArShowing() {
-    return this.group.visible && this.phase === "AR" && this.arGroup.visible;
-  }
-
   update(dt, faceResult, camera) {
     if (!this.group.visible) return;
     this.elapsed += dt;
 
-    // 阶段 5A：围巾从礼物盒飘出绕树一圈（约 3.6 秒）
     if (this.phase === "INTRO") {
-      const t = Math.min(1, this.elapsed / 3.6);
+      const t = Math.min(1, this.elapsed / 3.4);
       this._deformIntroScarf("INTRO", t);
       this.introScarf.position.set(0, 0, THREE.MathUtils.lerp(4, 18, Math.pow(t, 2)));
 
@@ -201,47 +252,73 @@ export class ScarfStage {
       if (t >= 1) {
         this.phase = this.cameraAvailable ? "AR" : "SHOWCASE";
         this.noFaceTimer = 0;
-        if (this.phase === "SHOWCASE") {
+        this.fallbackNotified = false;
+        if (this.phase === "AR") {
+          this.introScarf.visible = false;
+          this.arGroup.visible = true;
+          this.arGroup.position.set(0, -2.6, 20);
+          this.arGroup.scale.setScalar(2.4);
+        } else {
           this.introScarf.visible = true;
           this.arGroup.visible = false;
         }
         if (this.onPhaseChange) this.onPhaseChange(this.phase);
       }
     } else if (this.phase === "AR") {
-      // 阶段 5B：实时检测人脸与颈部锚点
+      if (!this.cameraAvailable) {
+        this.phase = "SHOWCASE";
+        this.arGroup.visible = false;
+        this.introScarf.visible = true;
+        if (this.onPhaseChange) this.onPhaseChange("SHOWCASE");
+        return;
+      }
+
+      this.introScarf.visible = false;
+      this.arGroup.visible = true;
+      const planeZ = 20;
+
       if (faceResult?.detected) {
         this.noFaceTimer = 0;
+        this.fallbackNotified = false;
         this.arDetectedEver = true;
-        this.introScarf.visible = false;
-        this.arGroup.visible = true;
 
-        // 把归一化屏幕坐标 (0..1) 投影到相机前方 z = 20 平面
-        const planeZ = 20;
         const dist = camera.position.z - planeZ;
         const vH = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * dist;
         const vW = vH * camera.aspect;
 
-        const worldX = (faceResult.neckX - 0.5) * vW;
-        const worldY = camera.position.y + (0.5 - faceResult.neckY) * vH;
-        const scale = Math.max(1.3, Math.min(4.8, faceResult.faceWidth * vW * 0.44));
+        const targetX = (faceResult.neckX - 0.5) * vW + this.manualOffsetX;
+        const targetY = camera.position.y + (0.5 - faceResult.neckY) * vH + this.manualOffsetY;
+        const targetScale =
+          Math.max(1.3, Math.min(4.8, faceResult.faceWidth * vW * 0.44)) * this.manualScale;
 
-        this.arGroup.position.set(worldX, worldY, planeZ);
-        this.arGroup.scale.setScalar(scale);
-        this.arGroup.rotation.z = faceResult.roll * 0.85;
-        this._deformArTails();
+        const k = Math.min(1, dt * 10);
+        this.arGroup.position.lerp(new THREE.Vector3(targetX, targetY, planeZ), k);
+        const curS = this.arGroup.scale.x;
+        this.arGroup.scale.setScalar(THREE.MathUtils.lerp(curS, targetScale, k));
+        this.arGroup.rotation.z = THREE.MathUtils.lerp(
+          this.arGroup.rotation.z,
+          faceResult.roll * 0.85,
+          k
+        );
       } else {
         this.noFaceTimer += dt;
-        // 连续 3 秒未检测到人脸 → 自动切换 3D 展示保底，但只要对准镜头即可无缝恢复 AR
-        if (this.noFaceTimer >= 3.0) {
-          this.arGroup.visible = false;
-          this.introScarf.visible = true;
-          this.introScarf.position.set(0, 1.5, camera.position.z - 22);
-          this._deformIntroScarf("SHOWCASE", 1);
+        const targetPos = new THREE.Vector3(
+          this.manualOffsetX,
+          -2.6 + this.manualOffsetY + Math.sin(this.elapsed * 1.4) * 0.14,
+          planeZ
+        );
+        this.arGroup.position.lerp(targetPos, Math.min(1, dt * 6));
+        const curS = this.arGroup.scale.x;
+        this.arGroup.scale.setScalar(THREE.MathUtils.lerp(curS, 2.4 * this.manualScale, Math.min(1, dt * 6)));
+        this.arGroup.rotation.z = THREE.MathUtils.lerp(this.arGroup.rotation.z, 0, Math.min(1, dt * 6));
+
+        if (!this.fallbackNotified && this.noFaceTimer >= 3.0) {
+          this.fallbackNotified = true;
           if (this.onPhaseChange) this.onPhaseChange("AR_FALLBACK");
         }
       }
+      this._deformArTails();
     } else {
-      // SHOWCASE：无摄像头权限时的优雅 3D 围巾展台
       this.arGroup.visible = false;
       this.introScarf.visible = true;
       this.introScarf.position.set(0, 1.5, camera.position.z - 22);
@@ -263,14 +340,12 @@ export class ScarfStage {
     }
   }
 
-  // 第 6 幕：合成 900x1120 拍立得纪念照（支持 iPad 长按保存）
-  capturePolaroid(videoEl, rendererEl) {
+  capturePolaroid(videoEl, rendererEl, isMirrored = true) {
     const out = document.createElement("canvas");
     out.width = 900;
     out.height = 1120;
     const ctx = out.getContext("2d");
 
-    // 奶油白拍立得相纸底板
     const cardGrad = ctx.createLinearGradient(0, 0, 900, 1120);
     cardGrad.addColorStop(0, "#fdf9f0");
     cardGrad.addColorStop(1, "#f2e7d3");
@@ -290,8 +365,7 @@ export class ScarfStage {
     ctx.rect(frameX, frameY, frameW, frameH);
     ctx.clip();
 
-    // 若开启实时 AR，先把镜像摄像头视频按 cover 模式绘制在相框底图
-    if (this.isLiveArShowing() && videoEl && videoEl.videoWidth > 0) {
+    if (this.isCameraPreviewActive() && videoEl && videoEl.videoWidth > 0) {
       const vw = videoEl.videoWidth;
       const vh = videoEl.videoHeight;
       const scale = Math.max(frameW / vw, frameH / vh);
@@ -302,12 +376,11 @@ export class ScarfStage {
 
       ctx.save();
       ctx.translate(frameX + frameW / 2, frameY + frameH / 2);
-      ctx.scale(-1, 1);
+      if (isMirrored) ctx.scale(-1, 1);
       ctx.drawImage(videoEl, dx - (frameX + frameW / 2), dy - (frameY + frameH / 2), dw, dh);
       ctx.restore();
     }
 
-    // 再把 WebGL 画布（围巾或 3D 展示画面）按 cover 模式叠加
     if (rendererEl && rendererEl.width > 0 && rendererEl.height > 0) {
       const cw = rendererEl.width;
       const ch = rendererEl.height;
@@ -321,12 +394,10 @@ export class ScarfStage {
 
     ctx.restore();
 
-    // 内框细金线
     ctx.strokeStyle = "rgba(184, 142, 62, 0.45)";
     ctx.lineWidth = 3;
     ctx.strokeRect(frameX, frameY, frameW, frameH);
 
-    // 底部烫金祝福与年份
     ctx.textAlign = "center";
     ctx.fillStyle = "#8a6220";
     ctx.font = '600 32px "Songti SC", "Georgia", serif';

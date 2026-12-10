@@ -55,6 +55,7 @@ const stagePills = Array.from(document.querySelectorAll("#stage-pills .pill"));
 const uploadLabel = document.getElementById("upload-label");
 const fileInput = document.getElementById("file-input");
 const btnCameraSwitch = document.getElementById("btn-camera-switch");
+const btnVisionStatus = document.getElementById("btn-vision-status");
 const btnMute = document.getElementById("btn-mute");
 const btnFullscreen = document.getElementById("btn-fullscreen");
 
@@ -177,11 +178,14 @@ const scarfStage = new ScarfStage(scene, glowTexture, GIFT_CONFIG);
 
 // Runtime state
 let currentStage = "OPENING";
+let hasStarted = false;
 let cameraAvailable = false;
 let cameraInitStarted = false;
+let cameraInitRunning = false;
 let handReady = false;
 let faceReady = false;
 let faceLoadPromise = null;
+let lastVisionTick = 0;
 
 const treeRotation = { x: 0, y: 0 };
 let cameraTargetZ = DEFAULT_CAMERA_POS.z;
@@ -270,23 +274,56 @@ function toggleFullscreen() {
   }
 }
 
-async function initVisionAsync() {
-  if (cameraInitStarted) return;
-  cameraInitStarted = true;
+function setVisionStatus(text, isGreen = false) {
+  if (!btnVisionStatus) return;
+  btnVisionStatus.textContent = text;
+  btnVisionStatus.classList.toggle("active-green", Boolean(isGreen));
+}
 
-  const res = await vision.initCamera();
-  cameraAvailable = res.ok;
-  if (res.ok) {
-    webcamEl.style.transform = vision.facingMode === "user" ? "scaleX(-1)" : "none";
-    btnCameraSwitch.classList.remove("hidden");
-    handReady = await vision.initHandLandmarker();
-    if (currentStage === "TREE" || currentStage === "FREE_PLAY") {
-      refreshTreeControls();
+async function initVisionAsync(forceRetry = false) {
+  if (cameraInitRunning) return;
+  if (cameraInitStarted && !forceRetry) return;
+  cameraInitStarted = true;
+  cameraInitRunning = true;
+
+  setVisionStatus("📷 请求摄像头…", false);
+  try {
+    const res = await vision.initCamera();
+    cameraAvailable = res.ok;
+    if (res.ok) {
+      webcamEl.style.transform = vision.facingMode === "user" ? "scaleX(-1)" : "none";
+      btnCameraSwitch.classList.remove("hidden");
+      if (currentStage === "SCARF") {
+        scarfStage.enableArCamera();
+        refreshScarfControls();
+      }
+
+      setVisionStatus("✋ 加载手势模型…", false);
+      handReady = await vision.initHandLandmarker();
+      if (handReady) {
+        setVisionStatus("✋ 手势就绪", true);
+        // 提前在后台预热 FaceLandmarker，进入围巾 AR 幕时即刻锁定颈部
+        ensureFaceLandmarker();
+      } else {
+        setVisionStatus("📷 AR 就绪（手势离线）", false);
+      }
+      if (currentStage === "TREE" || currentStage === "FREE_PLAY") {
+        refreshTreeControls();
+      } else if (currentStage === "GIFT") {
+        setBanner(
+          handReady
+            ? "双手向两侧推开，或向右滑动丝带拆开礼物"
+            : "向右滑动丝带，或横向滑动屏幕拆开礼物"
+        );
+      }
+    } else {
+      setVisionStatus("📷 点击开启手势/AR", false);
+      if (currentStage === "SCARF") {
+        refreshScarfControls();
+      }
     }
-    if (currentStage === "SCARF") {
-      scarfStage.cameraAvailable = true;
-      ensureFaceLandmarker();
-    }
+  } finally {
+    cameraInitRunning = false;
   }
 }
 
@@ -295,9 +332,6 @@ function ensureFaceLandmarker() {
   faceLoadPromise = vision.initFaceLandmarker().then((ok) => {
     faceReady = ok;
     faceLoadPromise = null;
-    if (ok && currentStage === "SCARF" && scarfStage.phase === "INTRO") {
-      setBanner("一条为你织好的冬日围巾正在飞来…");
-    }
   });
 }
 
@@ -385,12 +419,48 @@ function refreshScarfControls() {
     createControlButton("拍一张", () => {
       audio.playShutter();
       renderFrame();
-      const dataUrl = scarfStage.capturePolaroid(webcamEl, renderer.domElement);
+      const dataUrl = scarfStage.capturePolaroid(
+        webcamEl,
+        renderer.domElement,
+        vision.facingMode === "user"
+      );
       polaroidImg.src = dataUrl;
       btnDownloadPolaroid.href = dataUrl;
       polaroidModal.classList.remove("hidden");
     })
   );
+
+  if (cameraAvailable) {
+    if (scarfStage.phase !== "INTRO") {
+      const toggleText = scarfStage.phase === "AR" ? "切换 3D 展示" : "开启 AR 试戴";
+      hudControls.appendChild(
+        createControlButton(
+          toggleText,
+          () => {
+            const next = scarfStage.toggleArOrShowcase();
+            setBanner(
+              next === "AR"
+                ? "把脸对准镜头即可佩戴围巾 · 单指拖动微调位置"
+                : "为你展开专属冬日围巾 · 拍一张纪念照吧"
+            );
+            refreshScarfControls();
+          },
+          true
+        )
+      );
+    }
+  } else {
+    hudControls.appendChild(
+      createControlButton(
+        "📷 开启摄像头 AR 试戴",
+        async () => {
+          await initVisionAsync(true);
+        },
+        true
+      )
+    );
+  }
+
   hudControls.appendChild(
     createControlButton("打开信件 →", () => setStage("LETTER"), true)
   );
@@ -589,9 +659,9 @@ export function setStage(nextStage) {
       onPhaseChange: (phase) => {
         if (currentStage !== "SCARF") return;
         if (phase === "AR") {
-          setBanner("把脸对准镜头试试，即可佩戴围巾");
+          setBanner("对准镜头即可佩戴围巾 · 也可单指拖动 / 双指缩放微调");
         } else if (phase === "AR_FALLBACK") {
-          setBanner("把脸对准镜头试试，即可佩戴围巾");
+          setBanner("暂未锁定人脸：可对准镜头，或直接单指拖动 / 双指缩放围巾后拍照");
         } else {
           setBanner("为你展开专属冬日围巾 · 拍一张纪念照吧");
         }
@@ -682,14 +752,29 @@ btnReplay.addEventListener("click", () => {
   resetAndReplay();
 });
 
-// Opening start button
-btnStart.addEventListener("click", () => {
+btnVisionStatus.addEventListener("click", () => {
+  if (!cameraAvailable || !handReady) {
+    initVisionAsync(true);
+  }
+});
+
+// Opening start button（全模块就绪后启用，点击同一手势内解锁声音与摄像头，不抢占全屏权限）
+function handleStartExperience(e) {
+  if (e && e.type === "touchend") {
+    e.preventDefault();
+  }
+  if (hasStarted) return;
+  hasStarted = true;
   audio.unlock();
   updateMuteButton();
-  tryEnterFullscreen();
   setStage(initialOverrideStage || "SANTA");
   initVisionAsync();
-});
+}
+
+btnStart.disabled = false;
+btnStart.textContent = "轻触开启";
+btnStart.addEventListener("click", handleStartExperience);
+btnStart.addEventListener("touchend", handleStartExperience, { passive: false });
 
 // Unwrap slider pointer drag
 function updateUnwrapFromPointer(clientX) {
@@ -786,12 +871,15 @@ canvasContainer.addEventListener("pointermove", (e) => {
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
   if (activePointers.size === 2) {
-    if (currentStage !== "TREE" && currentStage !== "FREE_PLAY") return;
     const pts = Array.from(activePointers.values());
     const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-    if (lastPinchDist !== null) {
-      const delta = dist - lastPinchDist;
-      cameraTargetZ = THREE.MathUtils.clamp(cameraTargetZ - delta * 0.08, 24, 64);
+    if (lastPinchDist !== null && dist > 0 && lastPinchDist > 0) {
+      if (currentStage === "TREE" || currentStage === "FREE_PLAY") {
+        const delta = dist - lastPinchDist;
+        cameraTargetZ = THREE.MathUtils.clamp(cameraTargetZ - delta * 0.08, 24, 64);
+      } else if (currentStage === "SCARF" && scarfStage.isCameraPreviewActive()) {
+        scarfStage.scaleArScarf(dist / lastPinchDist);
+      }
     }
     lastPinchDist = dist;
     pointerMoved = true;
@@ -814,6 +902,8 @@ canvasContainer.addEventListener("pointermove", (e) => {
   } else if (currentStage === "GIFT") {
     const deltaProgress = Math.abs(dx) / Math.max(220, window.innerWidth * 0.42);
     setGiftProgress(unwrapProgress + deltaProgress);
+  } else if (currentStage === "SCARF" && scarfStage.isCameraPreviewActive()) {
+    scarfStage.nudgeArScarf(dx * 0.032, -dy * 0.032);
   }
 });
 
@@ -860,10 +950,12 @@ window.addEventListener("resize", () => {
   bloomPass.resolution.set(w, h);
 });
 
-// Vision & gesture processing per frame
+// Vision & gesture processing per frame（节流 55ms，保证 iPad/手机端流畅 60fps）
 function processVisionFrame(now) {
   if (!vision.isVideoReady()) return;
+  if (now - lastVisionTick < 55) return;
   if (webcamEl.currentTime === vision.lastVideoTime) return;
+  lastVisionTick = now;
   vision.lastVideoTime = webcamEl.currentTime;
 
   if (currentStage === "SCARF" && scarfStage.phase === "AR" && faceReady) {
@@ -885,13 +977,27 @@ function processVisionFrame(now) {
       return;
     }
 
+    if (lastHandResult.gesture !== "NONE") {
+      const gestureNameMap = {
+        WAVE: "挥手✨",
+        FIST: "握拳🎄",
+        OK: "OK👌",
+        PALM: "手掌🖐️"
+      };
+      setVisionStatus(`✋ ${gestureNameMap[lastHandResult.gesture] || "手势就绪"}`, true);
+    } else if (lastHandResult.handCount > 0) {
+      setVisionStatus(`✋ 检测到 ${lastHandResult.handCount} 只手`, true);
+    } else {
+      setVisionStatus("✋ 手势就绪", true);
+    }
+
     if (currentStage === "TREE" || currentStage === "FREE_PLAY") {
-      if (lastHandResult.gesture === "WAVE" && now - lastGestureActionAt > 950) {
+      if (lastHandResult.gesture === "WAVE" && now - lastGestureActionAt > 900) {
         lastGestureActionAt = now;
         treeStage.setMode("STARS");
         audio.playSparkle();
         refreshTreeControls();
-      } else if (lastHandResult.gesture === "FIST" && now - lastGestureActionAt > 950) {
+      } else if (lastHandResult.gesture === "FIST" && now - lastGestureActionAt > 900) {
         lastGestureActionAt = now;
         treeStage.setMode("TREE");
         audio.playSparkle();
@@ -917,7 +1023,7 @@ function processVisionFrame(now) {
 
 // Render helper respecting critical AR alpha rule
 function renderFrame() {
-  const isLiveAr = scarfStage.isLiveArShowing();
+  const isLiveAr = scarfStage.isCameraPreviewActive();
 
   if (isLiveAr) {
     webcamEl.classList.add("ar-visible");

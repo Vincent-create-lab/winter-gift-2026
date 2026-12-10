@@ -50,6 +50,23 @@ export function createCandyCaneTexture() {
   return tex;
 }
 
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+}
+
 // 生成羊绒格纹围巾纹理 + 尾端金色绣字；若提供真实围巾照片则自动贴图并叠加织物光泽与绣字
 export function createScarfTexture(customSrc = "", monogram = "Forever · 2026") {
   const canvas = document.createElement("canvas");
@@ -121,7 +138,7 @@ export function createScarfTexture(customSrc = "", monogram = "Forever · 2026")
       ctx.strokeStyle = "rgba(245, 212, 138, 0.85)";
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.roundRect(-140, -34, 280, 68, 18);
+      drawRoundedRect(ctx, -140, -34, 280, 68, 18);
       ctx.fill();
       ctx.stroke();
 
