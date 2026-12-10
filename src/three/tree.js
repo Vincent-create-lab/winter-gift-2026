@@ -24,6 +24,8 @@ export class TreeStage {
     this.particles = [];
     this.mode = "TREE"; // 'TREE' | 'STARS' | 'FOCUS'
     this.focusTarget = null;
+    this.focusIndex = -1;
+    this.photoLoadToken = 0;
     this.growthProgress = 0;
     this.growing = false;
     this.heartLineOpacity = 0;
@@ -289,12 +291,19 @@ export class TreeStage {
   }
 
   loadPhotos(photoConfigs = []) {
+    const token = ++this.photoLoadToken;
+
     // 清理已有照片粒子
     for (let i = this.particles.length - 1; i >= 0; i--) {
       if (this.particles[i].type === "PHOTO") {
         this.photoMeshGroup.remove(this.particles[i].mesh);
         this.particles.splice(i, 1);
       }
+    }
+    this.focusTarget = null;
+    this.focusIndex = -1;
+    if (this.mode === "FOCUS") {
+      this.mode = "TREE";
     }
 
     if (!photoConfigs.length) {
@@ -304,24 +313,37 @@ export class TreeStage {
         { title: "2026", sub: "FOR YOU", color: "#ffe7ab" }
       ];
       defaults.forEach((d) => {
-        this.addPhotoTexture(createMemoryCardTexture(d.title, d.sub, d.color));
+        this.addPhotoTexture(createMemoryCardTexture(d.title, d.sub, d.color), 1);
       });
       return;
     }
 
-    const loader = new THREE.TextureLoader();
     photoConfigs.forEach((item) => {
       const src = typeof item === "string" ? item : item.src;
       if (!src) return;
-      loader.load(src, (tex) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        if (token !== this.photoLoadToken) return;
+        const tex = new THREE.Texture(img);
         tex.colorSpace = THREE.SRGBColorSpace;
-        this.addPhotoTexture(tex);
-      });
+        tex.needsUpdate = true;
+        const aspect = img.height > 0 ? img.width / img.height : 1;
+        this.addPhotoTexture(tex, aspect);
+      };
+      img.src = src;
     });
   }
 
-  addPhotoTexture(texture) {
-    const frameGeo = new THREE.BoxGeometry(1.48, 1.68, 0.06);
+  addPhotoTexture(texture, aspect = 1) {
+    const safeAspect = Math.max(0.45, Math.min(2.2, aspect || 1));
+    const maxPhoto = 1.32;
+    const pw = safeAspect >= 1 ? maxPhoto : maxPhoto * safeAspect;
+    const ph = safeAspect >= 1 ? maxPhoto / safeAspect : maxPhoto;
+    const fw = pw + 0.22;
+    const fh = ph + 0.34;
+
+    const frameGeo = new THREE.BoxGeometry(fw, fh, 0.06);
     const frameMat = new THREE.MeshStandardMaterial({
       color: 0xf0cf85,
       metalness: 0.92,
@@ -329,17 +351,25 @@ export class TreeStage {
     });
     const frame = new THREE.Mesh(frameGeo, frameMat);
 
-    const photoGeo = new THREE.PlaneGeometry(1.26, 1.26);
-    const photoMat = new THREE.MeshBasicMaterial({ map: texture });
+    const photoGeo = new THREE.PlaneGeometry(pw, ph);
+    // 微压亮度避免 2.0 曝光与 Bloom 把亮色照片烤成泛白高光
+    const photoMat = new THREE.MeshBasicMaterial({
+      map: texture,
+      color: 0xbcb8b0,
+      side: THREE.DoubleSide
+    });
     const photo = new THREE.Mesh(photoGeo, photoMat);
-    photo.position.set(0, 0.08, 0.04);
+    photo.position.set(0, 0.05, 0.04);
 
     const group = new THREE.Group();
     group.add(frame, photo);
-    group.scale.setScalar(0.82);
+    group.scale.setScalar(this.growing ? 0.01 : 0.82);
 
     this.photoMeshGroup.add(group);
     const record = this._createParticleRecord(group, "PHOTO", 0.82, -1, false);
+    record.frameWidth = fw;
+    record.frameHeight = fh;
+
     // 让照片分布在中层表面便于观赏
     const t = 0.22 + Math.random() * 0.52;
     const y = t * this.config.treeHeight - this.config.treeHeight / 2;
@@ -352,6 +382,17 @@ export class TreeStage {
       group.position.copy(record.posTree);
     }
     this.particles.push(record);
+  }
+
+  focusNextPhoto() {
+    const photos = this.particles.filter((p) => p.type === "PHOTO");
+    if (!photos.length) return false;
+    this.growing = false;
+    this.growthProgress = 1;
+    this.focusIndex = (this.focusIndex + 1) % photos.length;
+    this.mode = "FOCUS";
+    this.focusTarget = photos[this.focusIndex].mesh;
+    return true;
   }
 
   startGrowth() {
@@ -378,11 +419,7 @@ export class TreeStage {
       this.mode = "TREE";
       this.focusTarget = null;
     } else if (mode === "FOCUS") {
-      const photos = this.particles.filter((p) => p.type === "PHOTO");
-      if (photos.length) {
-        this.mode = "FOCUS";
-        this.focusTarget = photos[Math.floor(Math.random() * photos.length)].mesh;
-      }
+      this.focusNextPhoto();
     }
   }
 
@@ -414,12 +451,14 @@ export class TreeStage {
         rotation.y += (0 - rotation.y) * Math.min(1, dt * 1.8);
         rotation.x += (0 - rotation.x) * Math.min(1, dt * 1.8);
       }
-    } else if (autoRotateSpeed !== 0) {
+    } else if (this.mode !== "FOCUS" && autoRotateSpeed !== 0) {
       rotation.y += autoRotateSpeed * dt;
     }
 
+    this.mainGroup.updateMatrixWorld(true);
     const invMain = new THREE.Matrix4().copy(this.mainGroup.matrixWorld).invert();
-    const desiredFocusWorld = new THREE.Vector3(0, 1.5, camera.position.z - 18);
+    const focusDist = 18;
+    const desiredFocusWorld = new THREE.Vector3(0, 1.5, camera.position.z - focusDist);
 
     for (const p of this.particles) {
       let target;
@@ -439,7 +478,7 @@ export class TreeStage {
         target = p.posTree;
       }
 
-      const speed = this.growing ? 7.2 : p.mesh === this.focusTarget ? 5.8 : 4.2;
+      const speed = this.growing ? 7.2 : p.mesh === this.focusTarget ? 11.0 : 4.2;
       p.mesh.position.lerp(target, Math.min(1, speed * dt));
 
       if (this.mode === "STARS") {
@@ -464,7 +503,15 @@ export class TreeStage {
       } else if (this.mode === "STARS" && p.type === "PHOTO") {
         s = p.baseScale * 1.9;
       } else if (this.mode === "FOCUS") {
-        s = p.mesh === this.focusTarget ? 4.2 : p.baseScale * 0.7;
+        if (p.mesh === this.focusTarget) {
+          const visH = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * focusDist;
+          const visW = visH * camera.aspect;
+          const maxScaleW = (visW * 0.78) / (p.frameWidth || 1.54);
+          const maxScaleH = (visH * 0.62) / (p.frameHeight || 1.66);
+          s = Math.min(4.0, maxScaleW, maxScaleH);
+        } else {
+          s = p.baseScale * 0.7;
+        }
       }
       p.mesh.scale.lerp(new THREE.Vector3(s, s, s), Math.min(1, 5 * dt));
     }

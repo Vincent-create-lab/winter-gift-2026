@@ -299,6 +299,8 @@ let letterAnimToken = 0;
 let isPointerDown = false;
 let pointerMoved = false;
 let pointerDownTime = 0;
+let pointerDownX = 0;
+let pointerDownY = 0;
 let lastPointerX = 0;
 let lastPointerY = 0;
 let activePointers = new Map();
@@ -467,19 +469,30 @@ function refreshTreeControls() {
     }, true)
   );
 
-  hudControls.appendChild(
-    createControlButton("查看回忆", () => {
-      if (tree.mode === "FOCUS") {
+  if (tree.mode === "FOCUS") {
+    hudControls.appendChild(
+      createControlButton("下一张回忆", () => {
+        tree.focusNextPhoto();
+        audio.playSparkle();
+        refreshTreeControls();
+      })
+    );
+    hudControls.appendChild(
+      createControlButton("返回圣诞树", () => {
         tree.setMode("TREE");
-      } else {
-        tree.growing = false;
-        tree.growthProgress = 1;
-        tree.setMode("FOCUS");
-      }
-      audio.playSparkle();
-      refreshTreeControls();
-    }, true)
-  );
+        audio.playSparkle();
+        refreshTreeControls();
+      }, true)
+    );
+  } else {
+    hudControls.appendChild(
+      createControlButton("查看回忆", () => {
+        tree.focusNextPhoto();
+        audio.playSparkle();
+        refreshTreeControls();
+      }, true)
+    );
+  }
 
   hudControls.appendChild(
     createControlButton("＋ 照片", () => {
@@ -504,7 +517,9 @@ function refreshTreeControls() {
     );
   }
 
-  if (currentStage === "TREE") {
+  if (tree.mode === "FOCUS") {
+    setBanner("轻触屏幕返回 · 点击「下一张回忆」切换照片");
+  } else if (currentStage === "TREE") {
     setBanner(
       handReady
         ? "🖐️ 移动手掌旋转 · 👋 快速挥手散繁星 · ✊ 握拳聚树 · 👌 OK 看照片"
@@ -815,6 +830,9 @@ btnPhotoManager.addEventListener("click", () => {
 
 btnClosePhotos.addEventListener("click", () => {
   photoModal.classList.add("hidden");
+  if (savedPhotos.length > 0 && (currentStage === "TREE" || currentStage === "FREE_PLAY")) {
+    setBanner(`已挂载 ${savedPhotos.length} 张你的照片 · 轻触屏幕或点「查看回忆」即可放大查看`);
+  }
 });
 
 btnClearPhotos.addEventListener("click", async () => {
@@ -966,6 +984,9 @@ function handleCanvasTap(clientX, clientY) {
     return;
   }
 
+  tree.growing = false;
+  tree.growthProgress = 1;
+
   const rect = renderer.domElement.getBoundingClientRect();
   pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
   pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
@@ -986,7 +1007,7 @@ function handleCanvasTap(clientX, clientY) {
     }
   }
 
-  tree.setMode("FOCUS");
+  tree.focusNextPhoto();
   audio.playSparkle();
   refreshTreeControls();
 }
@@ -1002,6 +1023,8 @@ canvasContainer.addEventListener("pointerdown", (e) => {
     isPointerDown = true;
     pointerMoved = false;
     pointerDownTime = performance.now();
+    pointerDownX = e.clientX;
+    pointerDownY = e.clientY;
     lastPointerX = e.clientX;
     lastPointerY = e.clientY;
     lastPinchDist = null;
@@ -1038,9 +1061,10 @@ canvasContainer.addEventListener("pointermove", (e) => {
   lastPointerX = e.clientX;
   lastPointerY = e.clientY;
 
-  if (Math.hypot(dx, dy) > 2) {
+  if (!pointerMoved && Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) > 14) {
     pointerMoved = true;
   }
+  if (!pointerMoved) return;
 
   if (currentStage === "TREE" || currentStage === "FREE_PLAY") {
     treeRotation.y += dx * 0.0065;
@@ -1057,7 +1081,7 @@ function releasePointer(e) {
   const wasSingleTap =
     activePointers.size === 1 &&
     !pointerMoved &&
-    performance.now() - pointerDownTime < 280;
+    performance.now() - pointerDownTime < 450;
 
   activePointers.delete(e.pointerId);
   if (activePointers.size < 2) {
