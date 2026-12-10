@@ -409,9 +409,11 @@ export class TreeStage {
     this.mainGroup.rotation.y = rotation.y;
     this.mainGroup.rotation.x = rotation.x;
     if (this.mode === "STARS") {
-      // 爱心星座正面朝向用户
-      rotation.y += (0 - rotation.y) * Math.min(1, dt * 2.2);
-      rotation.x += (0 - rotation.x) * Math.min(1, dt * 2.2);
+      // 无手势/手指操作时，让爱心星座缓慢回到正面朝向用户
+      if (autoRotateSpeed !== 0) {
+        rotation.y += (0 - rotation.y) * Math.min(1, dt * 1.8);
+        rotation.x += (0 - rotation.x) * Math.min(1, dt * 1.8);
+      }
     } else if (autoRotateSpeed !== 0) {
       rotation.y += autoRotateSpeed * dt;
     }
@@ -437,7 +439,7 @@ export class TreeStage {
         target = p.posTree;
       }
 
-      const speed = this.growing ? 6.5 : p.mesh === this.focusTarget ? 5.2 : 2.6;
+      const speed = this.growing ? 7.2 : p.mesh === this.focusTarget ? 5.8 : 4.2;
       p.mesh.position.lerp(target, Math.min(1, speed * dt));
 
       if (this.mode === "STARS") {

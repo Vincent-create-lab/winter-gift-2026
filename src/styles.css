@@ -507,6 +507,105 @@ button, a, label, .gold-btn, .icon-pill {
   gap: 12px;
 }
 
+.photo-dialog {
+  width: min(540px, 92vw);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 26px 22px;
+  border-radius: 22px;
+  border: 1px solid rgba(240, 207, 133, 0.45);
+  background: rgba(9, 12, 26, 0.88);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.72), inset 0 0 36px rgba(240, 207, 133, 0.06);
+}
+
+.photo-modal-title {
+  margin: 0;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 500;
+  color: var(--gold);
+  letter-spacing: 2px;
+}
+
+.photo-modal-sub {
+  margin: 0;
+  text-align: center;
+  font-family: var(--sans);
+  font-size: 12px;
+  color: rgba(247, 236, 213, 0.75);
+}
+
+.photo-upload-row {
+  display: flex;
+  justify-content: center;
+}
+
+.photo-add-btn input {
+  display: none;
+}
+
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+  gap: 10px;
+  max-height: 42vh;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.photo-grid:empty::after {
+  content: "暂无自选照片（当前显示默认纪念卡）";
+  grid-column: 1 / -1;
+  text-align: center;
+  font-family: var(--sans);
+  font-size: 12px;
+  color: rgba(240, 207, 133, 0.55);
+  padding: 24px 0;
+}
+
+.photo-thumb {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--gold-line);
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.photo-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(12, 14, 24, 0.78);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.photo-modal-actions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
+
 .debug-panel {
   position: fixed;
   top: 76px;
@@ -524,21 +623,41 @@ button, a, label, .gold-btn, .icon-pill {
   white-space: pre;
 }
 
-/* 竖屏自适应（iPad 竖屏 / 手机） */
+/* 竖屏优先与窄屏适配（iPhone / iPad 竖屏） */
 @media (orientation: portrait), (max-width: 760px) {
   #top-hud {
     flex-direction: column;
     align-items: stretch;
+    gap: 8px;
+    padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
+  }
+  .brand-title {
+    font-size: clamp(16px, 4.2vw, 22px);
+    letter-spacing: 1px;
   }
   .hud-actions {
-    justify-content: flex-end;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .icon-pill {
+    font-size: 11px;
+    padding: 6px 10px;
   }
   .stage-pills {
     gap: 4px;
   }
   .pill {
     font-size: 10px;
-    padding: 2px 8px;
+    padding: 2px 7px;
+  }
+  .status-banner {
+    font-size: 13px;
+    padding: 8px 14px;
+  }
+  .hud-controls .gold-btn {
+    padding: 9px 15px;
+    font-size: 13px;
   }
   .opening-card {
     padding: 32px 22px;

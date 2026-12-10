@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-// 柔和圆形光斑贴图（用于雪花、星尘、烟花、烛光光晕，告别生硬像素点）
+// 柔和圆形光斑贴图（用于雪花、星尘、烟花、烛光光晕）
 export function createGlowTexture(innerHex = "#ffffff", midHex = "#ffdca8") {
   const canvas = document.createElement("canvas");
   canvas.width = 128;
@@ -67,106 +67,175 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.quadraticCurveTo(x, y, x + radius, y);
 }
 
-// 生成羊绒格纹围巾纹理 + 尾端金色绣字；若提供真实围巾照片则自动贴图并叠加织物光泽与绣字
-export function createScarfTexture(customSrc = "", monogram = "Forever · 2026") {
-  const canvas = document.createElement("canvas");
-  canvas.width = 1024;
-  canvas.height = 512;
+// 绘制精细驼色×奶白斜向经典羊绒格纹（参考实拍图），可选在右下角下摆绘制米白织唛铭牌
+function paintCamelCashmereCanvas(canvas, img = null, monogram = "Forever · 2026", withPatch = false) {
   const ctx = canvas.getContext("2d");
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
+  const W = canvas.width;
+  const H = canvas.height;
 
-  const paintPlaidAndEmbroidery = (img = null) => {
-    if (img) {
-      // 平铺或等比覆盖真实围巾照片
-      const ratio = Math.max(canvas.width / img.width, canvas.height / img.height);
-      const w = img.width * ratio;
-      const h = img.height * ratio;
-      ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
-    } else {
-      // 酒红 + 奶白 + 香槟金经典羊绒格纹
-      ctx.fillStyle = "#6c1625";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (img) {
+    const ratio = Math.max(W / img.width, H / img.height);
+    const dw = img.width * ratio;
+    const dh = img.height * ratio;
+    ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  } else {
+    // 1. 温暖驼色 / 燕麦米底色渐变（柔顺羊绒绒感）
+    const baseGrad = ctx.createLinearGradient(0, 0, W, H);
+    baseGrad.addColorStop(0, "#dcc098");
+    baseGrad.addColorStop(0.5, "#d6b384");
+    baseGrad.addColorStop(1, "#cfa977");
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, W, H);
 
-      // 奶白宽格纹条带
-      ctx.fillStyle = "rgba(244, 232, 212, 0.85)";
-      for (let x = 64; x < canvas.width; x += 256) {
-        ctx.fillRect(x, 0, 56, canvas.height);
-      }
-      for (let y = 48; y < canvas.height; y += 256) {
-        ctx.fillRect(0, y, canvas.width, 46);
-      }
+    // 2. 45° 斜向格纹编织（参考图成对奶白宽带 + 细线 + 浅驼暗格）
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.rotate(Math.PI / 4);
+    const span = Math.ceil(Math.hypot(W, H) * 1.3);
+    const step = 300;
 
-      // 深酒红交错阴影带
-      ctx.fillStyle = "rgba(44, 7, 15, 0.35)";
-      for (let x = 160; x < canvas.width; x += 256) {
-        ctx.fillRect(x, 0, 32, canvas.height);
-      }
-      for (let y = 148; y < canvas.height; y += 256) {
-        ctx.fillRect(0, y, canvas.width, 28);
-      }
-
-      // 香槟金细线提亮
-      ctx.fillStyle = "rgba(232, 194, 114, 0.82)";
-      for (let x = 56; x < canvas.width; x += 256) {
-        ctx.fillRect(x, 0, 4, canvas.height);
-        ctx.fillRect(x + 68, 0, 4, canvas.height);
-      }
-      for (let y = 40; y < canvas.height; y += 256) {
-        ctx.fillRect(0, y, canvas.width, 4);
-        ctx.fillRect(0, y + 58, canvas.width, 4);
-      }
+    // 柔和深驼色阴影格
+    ctx.fillStyle = "rgba(176, 132, 82, 0.24)";
+    for (let x = -span; x < span; x += step) {
+      ctx.fillRect(x - 16, -span, 32, span * 2);
+      ctx.fillRect(-span, x - 16, span * 2, 32);
     }
 
-    // 细腻斜纹羊绒织物颗粒感
-    ctx.strokeStyle = "rgba(255, 250, 240, 0.055)";
-    ctx.lineWidth = 1;
-    for (let i = -512; i < canvas.width + 512; i += 8) {
+    // 奶白色主宽带（交叠处呈柔和象牙白）
+    for (let x = -span; x < span; x += step) {
+      ctx.fillStyle = "rgba(251, 245, 236, 0.58)";
+      ctx.fillRect(x + 92, -span, 30, span * 2);
+      ctx.fillRect(x + 148, -span, 30, span * 2);
+      ctx.fillRect(-span, x + 92, span * 2, 30);
+      ctx.fillRect(-span, x + 148, span * 2, 30);
+
+      // 中间细线与内侧双细线，还原羊绒斜纹层次
+      ctx.fillStyle = "rgba(255, 251, 244, 0.72)";
+      ctx.fillRect(x + 131, -span, 6, span * 2);
+      ctx.fillRect(-span, x + 131, span * 2, 6);
+
+      ctx.fillStyle = "rgba(255, 250, 242, 0.42)";
+      ctx.fillRect(x + 68, -span, 7, span * 2);
+      ctx.fillRect(x + 194, -span, 7, span * 2);
+      ctx.fillRect(-span, x + 68, span * 2, 7);
+      ctx.fillRect(-span, x + 194, span * 2, 7);
+    }
+    ctx.restore();
+
+    // 3. 细腻斜纹羊绒纤维质感与微弱高光
+    ctx.strokeStyle = "rgba(255, 250, 242, 0.08)";
+    ctx.lineWidth = 1.2;
+    for (let i = -H; i < W + H; i += 6) {
       ctx.beginPath();
       ctx.moveTo(i, 0);
-      ctx.lineTo(i + 120, canvas.height);
+      ctx.lineTo(i + 96, H);
       ctx.stroke();
     }
-
-    // 尾端金色刺绣签名徽章（左右两段各留一处清晰绣字）
-    const drawMonogramAt = (cx, cy) => {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.fillStyle = "rgba(35, 8, 14, 0.42)";
-      ctx.strokeStyle = "rgba(245, 212, 138, 0.85)";
-      ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "rgba(120, 82, 42, 0.05)";
+    for (let i = -H; i < W + H; i += 9) {
       ctx.beginPath();
-      drawRoundedRect(ctx, -140, -34, 280, 68, 18);
-      ctx.fill();
+      ctx.moveTo(i + 3, 0);
+      ctx.lineTo(i - 93, H);
       ctx.stroke();
+    }
+  }
 
-      ctx.font = 'italic 600 30px "Songti SC", "Georgia", serif';
-      ctx.fillStyle = "#fce6ac";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.shadowColor = "rgba(240, 198, 110, 0.6)";
-      ctx.shadowBlur = 10;
-      ctx.fillText(monogram, 0, 2);
-      ctx.restore();
-    };
+  // 4. 参考图右下角下摆经典米白织唛贴标 + 深蓝精致字样/徽章
+  if (withPatch) {
+    const pw = Math.round(W * 0.25);
+    const ph = Math.round(H * 0.145);
+    const px = Math.round(W * 0.61);
+    const py = Math.round(H * 0.765);
 
-    drawMonogramAt(185, 256);
-    drawMonogramAt(835, 256);
-    tex.needsUpdate = true;
+    ctx.save();
+    // 织唛轻微投影
+    ctx.shadowColor = "rgba(68, 44, 18, 0.24)";
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 3;
+
+    ctx.fillStyle = "#dfd9ce";
+    ctx.beginPath();
+    drawRoundedRect(ctx, px, py, pw, ph, 4);
+    ctx.fill();
+
+    // 细针脚缝线边框
+    ctx.shadowColor = "transparent";
+    ctx.strokeStyle = "rgba(154, 140, 122, 0.85)";
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(px + 7, py + 7, pw - 14, ph - 14);
+    ctx.setLineDash([]);
+
+    // 上部经典深蓝衬线铭文
+    ctx.fillStyle = "#16264a";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `700 ${Math.round(pw * 0.11)}px "Georgia", "Songti SC", serif`;
+    ctx.fillText(monogram, px + pw / 2, py + ph * 0.3);
+
+    // 中间极简星芒纹章
+    const cx = px + pw / 2;
+    const cy = py + ph * 0.65;
+    ctx.strokeStyle = "#2b4170";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 16);
+    ctx.lineTo(cx, cy + 16);
+    ctx.moveTo(cx - 16, cy);
+    ctx.lineTo(cx + 16, cy);
+    ctx.moveTo(cx - 10, cy - 10);
+    ctx.lineTo(cx + 10, cy + 10);
+    ctx.moveTo(cx + 10, cy - 10);
+    ctx.lineTo(cx - 10, cy + 10);
+    ctx.stroke();
+
+    ctx.fillStyle = "#22345c";
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// 返回双纹理：{ plaidTex (领圈/背面纯格纹), panelTex (主垂坠前片带右下角织唛标牌) }
+export function createScarfTextures(customSrc = "", monogram = "Forever · 2026") {
+  const plaidCanvas = document.createElement("canvas");
+  plaidCanvas.width = 1024;
+  plaidCanvas.height = 1024;
+  const plaidTex = new THREE.CanvasTexture(plaidCanvas);
+  plaidTex.colorSpace = THREE.SRGBColorSpace;
+  plaidTex.wrapS = THREE.RepeatWrapping;
+  plaidTex.wrapT = THREE.RepeatWrapping;
+
+  const panelCanvas = document.createElement("canvas");
+  panelCanvas.width = 1024;
+  panelCanvas.height = 1024;
+  const panelTex = new THREE.CanvasTexture(panelCanvas);
+  panelTex.colorSpace = THREE.SRGBColorSpace;
+  panelTex.wrapS = THREE.ClampToEdgeWrapping;
+  panelTex.wrapT = THREE.ClampToEdgeWrapping;
+
+  const renderAll = (img = null) => {
+    paintCamelCashmereCanvas(plaidCanvas, img, monogram, false);
+    paintCamelCashmereCanvas(panelCanvas, img, monogram, true);
+    plaidTex.needsUpdate = true;
+    panelTex.needsUpdate = true;
   };
 
-  paintPlaidAndEmbroidery(null);
+  renderAll(null);
 
   if (customSrc) {
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.onload = () => paintPlaidAndEmbroidery(img);
+    img.onload = () => renderAll(img);
     img.src = customSrc;
   }
 
-  return tex;
+  return { plaidTex, panelTex };
+}
+
+export function createScarfTexture(customSrc = "", monogram = "Forever · 2026") {
+  return createScarfTextures(customSrc, monogram).panelTex;
 }
 
 export function createMemoryCardTexture(title, subtitle, accent = "#e8c574") {

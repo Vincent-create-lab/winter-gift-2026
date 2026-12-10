@@ -41,6 +41,7 @@ export class MediaVision {
     this.faceLandmarker = null;
     this.lastVideoTime = -1;
     this.prevPalm = null;
+    this.prevDeltaX = 0;
     this.waveAccumulator = 0;
     this.lastWaveTime = 0;
     this.smoothedNeck = null;
@@ -51,6 +52,7 @@ export class MediaVision {
       handCount: 0,
       gesture: "NONE",
       primaryPalm: null,
+      palmDelta: { x: 0, y: 0 },
       twoHandsDistance: null
     };
     this.cachedFaceResult = { detected: false };
@@ -79,8 +81,8 @@ export class MediaVision {
       this.stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: this.facingMode,
-          width: { ideal: isMobile ? 640 : 1280 },
-          height: { ideal: isMobile ? 480 : 720 },
+          width: { ideal: isMobile ? 480 : 1280 },
+          height: { ideal: isMobile ? 360 : 720 },
           frameRate: { ideal: 30 }
         },
         audio: false
@@ -226,10 +228,16 @@ export class MediaVision {
 
   detectHands(now) {
     if (!this.handLandmarker || !this.isVideoReady()) {
-      return { handCount: 0, gesture: "NONE", primaryPalm: null, twoHandsDistance: null };
+      return {
+        handCount: 0,
+        gesture: "NONE",
+        primaryPalm: null,
+        palmDelta: { x: 0, y: 0 },
+        twoHandsDistance: null
+      };
     }
-    if (isIOS && now - this.lastHandTick < 55) {
-      return this.cachedHandResult;
+    if (isIOS && now - this.lastHandTick < 30) {
+      return { ...this.cachedHandResult, palmDelta: { x: 0, y: 0 } };
     }
     this.lastHandTick = now;
 
@@ -237,11 +245,13 @@ export class MediaVision {
     const hands = res?.landmarks || [];
     if (!hands.length) {
       this.prevPalm = null;
-      this.waveAccumulator *= 0.85;
+      this.prevDeltaX = 0;
+      this.waveAccumulator *= 0.8;
       this.cachedHandResult = {
         handCount: 0,
         gesture: "NONE",
         primaryPalm: null,
+        palmDelta: { x: 0, y: 0 },
         twoHandsDistance: null
       };
       return this.cachedHandResult;
@@ -262,16 +272,29 @@ export class MediaVision {
     const pinchDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y, lm[4].z - lm[8].z);
     const isOk = pinchDist < 0.08 && !middleCurled && !ringCurled && !pinkyCurled;
 
+    let palmDeltaX = 0;
+    let palmDeltaY = 0;
     let movement = 0;
     if (this.prevPalm) {
-      movement = Math.hypot(palmX - this.prevPalm.x, palmY - this.prevPalm.y);
+      palmDeltaX = palmX - this.prevPalm.x;
+      palmDeltaY = palmY - this.prevPalm.y;
+      movement = Math.hypot(palmDeltaX, palmDeltaY);
+      // 过滤极小抖动，保留跟手滑动
+      if (Math.abs(palmDeltaX) < 0.004) palmDeltaX = 0;
+      if (Math.abs(palmDeltaY) < 0.004) palmDeltaY = 0;
     }
     this.prevPalm = primaryPalm;
 
+    const reversedQuickly =
+      this.prevDeltaX * palmDeltaX < -0.0024 && Math.abs(palmDeltaX) > 0.045;
+    if (Math.abs(palmDeltaX) > 0.01) {
+      this.prevDeltaX = palmDeltaX;
+    }
+
     if (curledCount <= 1 && !isOk) {
-      this.waveAccumulator = this.waveAccumulator * 0.75 + movement;
+      this.waveAccumulator = this.waveAccumulator * 0.72 + movement;
     } else {
-      this.waveAccumulator *= 0.6;
+      this.waveAccumulator *= 0.55;
     }
 
     let gesture = "NONE";
@@ -279,7 +302,11 @@ export class MediaVision {
       gesture = "OK";
     } else if (curledCount >= 3) {
       gesture = "FIST";
-    } else if (this.waveAccumulator > 0.17 && now - this.lastWaveTime > 800) {
+    } else if (
+      curledCount <= 1 &&
+      now - this.lastWaveTime > 750 &&
+      (reversedQuickly || (this.waveAccumulator > 0.25 && Math.abs(palmDeltaX) > 0.06))
+    ) {
       this.lastWaveTime = now;
       this.waveAccumulator = 0;
       gesture = "WAVE";
@@ -298,6 +325,7 @@ export class MediaVision {
       handCount: hands.length,
       gesture,
       primaryPalm,
+      palmDelta: { x: palmDeltaX, y: palmDeltaY },
       twoHandsDistance
     };
     return this.cachedHandResult;
@@ -307,7 +335,7 @@ export class MediaVision {
     if (!this.faceLandmarker || !this.isVideoReady()) {
       return { detected: false };
     }
-    if (isIOS && now - this.lastFaceTick < 55) {
+    if (isIOS && now - this.lastFaceTick < 30) {
       return this.cachedFaceResult;
     }
     this.lastFaceTick = now;

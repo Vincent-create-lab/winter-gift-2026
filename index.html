@@ -32,7 +32,7 @@
       <h2 id="opening-recipient" class="opening-to">To 亲爱的你</h2>
       <p id="opening-line" class="opening-sub">有一份礼物正在路上…</p>
       <button id="btn-start" class="gold-btn primary-pulse" type="button" disabled>正在准备星光…</button>
-      <p class="opening-tip">建议横屏放置 · 开启声音体验更佳 · 画面仅在本地处理</p>
+      <p class="opening-tip">建议竖屏体验 · 开启声音效果更佳 · 画面仅在本地处理</p>
     </div>
   </section>
 
@@ -51,10 +51,7 @@
     </div>
     <div class="hud-actions">
       <button id="btn-vision-status" class="icon-pill" type="button" title="手势与摄像头状态">📷 摄像头…</button>
-      <label id="upload-label" class="icon-pill hidden" title="添加照片">
-        <span>＋ 照片</span>
-        <input id="file-input" type="file" multiple accept="image/*">
-      </label>
+      <button id="btn-photo-manager" class="icon-pill" type="button" title="管理回忆照片">🖼️ 照片</button>
       <button id="btn-camera-switch" class="icon-pill hidden" type="button" title="切换摄像头">切换镜头</button>
       <button id="btn-mute" class="icon-pill" type="button" title="声音开关">🔊 音乐</button>
       <button id="btn-fullscreen" class="icon-pill" type="button" title="全屏">⛶ 全屏</button>
@@ -107,6 +104,25 @@
         <button id="btn-replay" class="gold-btn" type="button">重新播放</button>
       </div>
     </article>
+  </section>
+
+  <!-- 照片管理弹窗（随时自由添加/删除挂载到圣诞树上的照片） -->
+  <section id="photo-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="photo-dialog">
+      <h3 class="photo-modal-title">我的回忆照片墙</h3>
+      <p id="photo-count" class="photo-modal-sub">已添加 0 张照片，会挂载到圣诞树上</p>
+      <div class="photo-upload-row">
+        <label class="gold-btn photo-add-btn">
+          <span>＋ 从相册添加照片</span>
+          <input id="file-input" type="file" multiple accept="image/*">
+        </label>
+      </div>
+      <div id="photo-grid" class="photo-grid"></div>
+      <div class="photo-modal-actions">
+        <button id="btn-clear-photos" class="gold-btn ghost" type="button">清空全部</button>
+        <button id="btn-close-photos" class="gold-btn" type="button">完成</button>
+      </div>
+    </div>
   </section>
 
   <!-- ?debug=1 调试面板 -->
