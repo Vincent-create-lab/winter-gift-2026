@@ -67,11 +67,44 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.quadraticCurveTo(x, y, x + radius, y);
 }
 
-// 绘制精细驼色×奶白斜向经典羊绒格纹（参考实拍图），可选在右下角下摆绘制米白织唛铭牌
+let cachedTwillPattern = null;
+
+function getTwillPattern(ctx) {
+  if (cachedTwillPattern) {
+    return ctx.createPattern(cachedTwillPattern, "repeat");
+  }
+  const tile = document.createElement("canvas");
+  tile.width = 16;
+  tile.height = 16;
+  const tctx = tile.getContext("2d");
+  tctx.strokeStyle = "rgba(255, 250, 242, 0.08)";
+  tctx.lineWidth = 1;
+  tctx.beginPath();
+  tctx.moveTo(0, 16);
+  tctx.lineTo(16, 0);
+  tctx.moveTo(-8, 8);
+  tctx.lineTo(8, -8);
+  tctx.moveTo(8, 24);
+  tctx.lineTo(24, 8);
+  tctx.stroke();
+
+  tctx.strokeStyle = "rgba(120, 82, 42, 0.05)";
+  tctx.beginPath();
+  tctx.moveTo(0, 8);
+  tctx.lineTo(8, 16);
+  tctx.moveTo(8, 0);
+  tctx.lineTo(16, 8);
+  tctx.stroke();
+  cachedTwillPattern = tile;
+  return ctx.createPattern(tile, "repeat");
+}
+
+// 绘制精细驼色×奶白斜向经典羊绒格纹（512×512 极速绘制），可选在右下角下摆绘制米白织唛铭牌
 function paintCamelCashmereCanvas(canvas, img = null, monogram = "Forever · 2026", withPatch = false) {
   const ctx = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
+  const scale = W / 1024;
 
   if (img) {
     const ratio = Math.max(W / img.width, H / img.height);
@@ -79,7 +112,7 @@ function paintCamelCashmereCanvas(canvas, img = null, monogram = "Forever · 202
     const dh = img.height * ratio;
     ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
   } else {
-    // 1. 温暖驼色 / 燕麦米底色渐变（柔顺羊绒绒感）
+    // 1. 温暖驼色 / 燕麦米底色渐变
     const baseGrad = ctx.createLinearGradient(0, 0, W, H);
     baseGrad.addColorStop(0, "#dcc098");
     baseGrad.addColorStop(0.5, "#d6b384");
@@ -87,56 +120,43 @@ function paintCamelCashmereCanvas(canvas, img = null, monogram = "Forever · 202
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, W, H);
 
-    // 2. 45° 斜向格纹编织（参考图成对奶白宽带 + 细线 + 浅驼暗格）
+    // 2. 45° 斜向格纹编织（等比缩放至 512 画布）
     ctx.save();
     ctx.translate(W / 2, H / 2);
     ctx.rotate(Math.PI / 4);
     const span = Math.ceil(Math.hypot(W, H) * 1.3);
-    const step = 300;
+    const step = 300 * scale;
 
-    // 柔和深驼色阴影格
     ctx.fillStyle = "rgba(176, 132, 82, 0.24)";
     for (let x = -span; x < span; x += step) {
-      ctx.fillRect(x - 16, -span, 32, span * 2);
-      ctx.fillRect(-span, x - 16, span * 2, 32);
+      ctx.fillRect(x - 16 * scale, -span, 32 * scale, span * 2);
+      ctx.fillRect(-span, x - 16 * scale, span * 2, 32 * scale);
     }
 
-    // 奶白色主宽带（交叠处呈柔和象牙白）
     for (let x = -span; x < span; x += step) {
       ctx.fillStyle = "rgba(251, 245, 236, 0.58)";
-      ctx.fillRect(x + 92, -span, 30, span * 2);
-      ctx.fillRect(x + 148, -span, 30, span * 2);
-      ctx.fillRect(-span, x + 92, span * 2, 30);
-      ctx.fillRect(-span, x + 148, span * 2, 30);
+      ctx.fillRect(x + 92 * scale, -span, 30 * scale, span * 2);
+      ctx.fillRect(x + 148 * scale, -span, 30 * scale, span * 2);
+      ctx.fillRect(-span, x + 92 * scale, span * 2, 30 * scale);
+      ctx.fillRect(-span, x + 148 * scale, span * 2, 30 * scale);
 
-      // 中间细线与内侧双细线，还原羊绒斜纹层次
       ctx.fillStyle = "rgba(255, 251, 244, 0.72)";
-      ctx.fillRect(x + 131, -span, 6, span * 2);
-      ctx.fillRect(-span, x + 131, span * 2, 6);
+      ctx.fillRect(x + 131 * scale, -span, 6 * scale, span * 2);
+      ctx.fillRect(-span, x + 131 * scale, span * 2, 6 * scale);
 
       ctx.fillStyle = "rgba(255, 250, 242, 0.42)";
-      ctx.fillRect(x + 68, -span, 7, span * 2);
-      ctx.fillRect(x + 194, -span, 7, span * 2);
-      ctx.fillRect(-span, x + 68, span * 2, 7);
-      ctx.fillRect(-span, x + 194, span * 2, 7);
+      ctx.fillRect(x + 68 * scale, -span, 7 * scale, span * 2);
+      ctx.fillRect(x + 194 * scale, -span, 7 * scale, span * 2);
+      ctx.fillRect(-span, x + 68 * scale, span * 2, 7 * scale);
+      ctx.fillRect(-span, x + 194 * scale, span * 2, 7 * scale);
     }
     ctx.restore();
 
-    // 3. 细腻斜纹羊绒纤维质感与微弱高光
-    ctx.strokeStyle = "rgba(255, 250, 242, 0.08)";
-    ctx.lineWidth = 1.2;
-    for (let i = -H; i < W + H; i += 6) {
-      ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i + 96, H);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = "rgba(120, 82, 42, 0.05)";
-    for (let i = -H; i < W + H; i += 9) {
-      ctx.beginPath();
-      ctx.moveTo(i + 3, 0);
-      ctx.lineTo(i - 93, H);
-      ctx.stroke();
+    // 3. 缓存 16×16 图案平铺羊绒斜纹质感（零循环开销）
+    const pat = getTwillPattern(ctx);
+    if (pat) {
+      ctx.fillStyle = pat;
+      ctx.fillRect(0, 0, W, H);
     }
   }
 
@@ -148,50 +168,49 @@ function paintCamelCashmereCanvas(canvas, img = null, monogram = "Forever · 202
     const py = Math.round(H * 0.765);
 
     ctx.save();
-    // 织唛轻微投影
     ctx.shadowColor = "rgba(68, 44, 18, 0.24)";
-    ctx.shadowBlur = 10;
-    ctx.shadowOffsetY = 3;
+    ctx.shadowBlur = 8 * scale;
+    ctx.shadowOffsetY = 2;
 
     ctx.fillStyle = "#dfd9ce";
     ctx.beginPath();
-    drawRoundedRect(ctx, px, py, pw, ph, 4);
+    drawRoundedRect(ctx, px, py, pw, ph, Math.max(2, 4 * scale));
     ctx.fill();
 
-    // 细针脚缝线边框
     ctx.shadowColor = "transparent";
     ctx.strokeStyle = "rgba(154, 140, 122, 0.85)";
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([5, 4]);
-    ctx.strokeRect(px + 7, py + 7, pw - 14, ph - 14);
+    ctx.lineWidth = Math.max(1, 2.5 * scale);
+    ctx.setLineDash([4 * scale, 3 * scale]);
+    const inset = Math.round(7 * scale);
+    ctx.strokeRect(px + inset, py + inset, pw - inset * 2, ph - inset * 2);
     ctx.setLineDash([]);
 
-    // 上部经典深蓝衬线铭文
     ctx.fillStyle = "#16264a";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.font = `700 ${Math.round(pw * 0.11)}px "Georgia", "Songti SC", serif`;
+    ctx.font = `700 ${Math.max(10, Math.round(pw * 0.11))}px "Georgia", "Songti SC", serif`;
     ctx.fillText(monogram, px + pw / 2, py + ph * 0.3);
 
-    // 中间极简星芒纹章
     const cx = px + pw / 2;
     const cy = py + ph * 0.65;
+    const r = 16 * scale;
+    const d = 10 * scale;
     ctx.strokeStyle = "#2b4170";
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = Math.max(1, 2.2 * scale);
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 16);
-    ctx.lineTo(cx, cy + 16);
-    ctx.moveTo(cx - 16, cy);
-    ctx.lineTo(cx + 16, cy);
-    ctx.moveTo(cx - 10, cy - 10);
-    ctx.lineTo(cx + 10, cy + 10);
-    ctx.moveTo(cx + 10, cy - 10);
-    ctx.lineTo(cx - 10, cy + 10);
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx, cy + r);
+    ctx.moveTo(cx - r, cy);
+    ctx.lineTo(cx + r, cy);
+    ctx.moveTo(cx - d, cy - d);
+    ctx.lineTo(cx + d, cy + d);
+    ctx.moveTo(cx + d, cy - d);
+    ctx.lineTo(cx - d, cy + d);
     ctx.stroke();
 
     ctx.fillStyle = "#22345c";
     ctx.beginPath();
-    ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+    ctx.arc(cx, cy, Math.max(2, 4 * scale), 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -200,16 +219,16 @@ function paintCamelCashmereCanvas(canvas, img = null, monogram = "Forever · 202
 // 返回双纹理：{ plaidTex (领圈/背面纯格纹), panelTex (主垂坠前片带右下角织唛标牌) }
 export function createScarfTextures(customSrc = "", monogram = "Forever · 2026") {
   const plaidCanvas = document.createElement("canvas");
-  plaidCanvas.width = 1024;
-  plaidCanvas.height = 1024;
+  plaidCanvas.width = 512;
+  plaidCanvas.height = 512;
   const plaidTex = new THREE.CanvasTexture(plaidCanvas);
   plaidTex.colorSpace = THREE.SRGBColorSpace;
   plaidTex.wrapS = THREE.RepeatWrapping;
   plaidTex.wrapT = THREE.RepeatWrapping;
 
   const panelCanvas = document.createElement("canvas");
-  panelCanvas.width = 1024;
-  panelCanvas.height = 1024;
+  panelCanvas.width = 512;
+  panelCanvas.height = 512;
   const panelTex = new THREE.CanvasTexture(panelCanvas);
   panelTex.colorSpace = THREE.SRGBColorSpace;
   panelTex.wrapS = THREE.ClampToEdgeWrapping;

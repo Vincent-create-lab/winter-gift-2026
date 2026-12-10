@@ -139,7 +139,6 @@ camera.position.copy(DEFAULT_CAMERA_POS);
 camera.lookAt(0, DEFAULT_CAMERA_POS.y, 0);
 
 const pmremGenerator = new THREE.PMREMGenerator(renderer);
-scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
 
 const hemiLight = new THREE.HemisphereLight(0xfff1d6, 0x161a30, 0.72);
 scene.add(hemiLight);
@@ -177,13 +176,40 @@ const vision = new MediaVision(webcamEl);
 const glowTexture = createGlowTexture();
 
 const santaStage = new SantaStage(scene, glowTexture);
-const treeStage = new TreeStage(scene, glowTexture);
-treeStage.loadPhotos(GIFT_CONFIG.photos);
-treeStage.setVisible(false);
+let treeStage = null;
+let wishStage = null;
+let giftStage = null;
+let scarfStage = null;
 
-const wishStage = new WishStage(scene, glowTexture);
-const giftStage = new GiftBoxStage(scene, glowTexture);
-const scarfStage = new ScarfStage(scene, glowTexture, GIFT_CONFIG);
+function getTreeStage() {
+  if (!treeStage) {
+    treeStage = new TreeStage(scene, glowTexture);
+    treeStage.setVisible(false);
+    syncTreePhotos();
+  }
+  return treeStage;
+}
+
+function getWishStage() {
+  if (!wishStage) {
+    wishStage = new WishStage(scene, glowTexture);
+  }
+  return wishStage;
+}
+
+function getGiftStage() {
+  if (!giftStage) {
+    giftStage = new GiftBoxStage(scene, glowTexture);
+  }
+  return giftStage;
+}
+
+function getScarfStage() {
+  if (!scarfStage) {
+    scarfStage = new ScarfStage(scene, glowTexture, GIFT_CONFIG);
+  }
+  return scarfStage;
+}
 
 // Runtime state
 let currentStage = "OPENING";
@@ -244,9 +270,11 @@ function renderPhotoManagerGrid() {
 }
 
 function syncTreePhotos() {
-  const configPhotos = Array.isArray(GIFT_CONFIG.photos) ? GIFT_CONFIG.photos : [];
-  const uploaded = savedPhotos.map((p) => ({ src: p.dataUrl, caption: p.name }));
-  treeStage.loadPhotos([...configPhotos, ...uploaded]);
+  if (treeStage) {
+    const configPhotos = Array.isArray(GIFT_CONFIG.photos) ? GIFT_CONFIG.photos : [];
+    const uploaded = savedPhotos.map((p) => ({ src: p.dataUrl, caption: p.name }));
+    treeStage.loadPhotos([...configPhotos, ...uploaded]);
+  }
   renderPhotoManagerGrid();
 }
 
@@ -363,7 +391,7 @@ async function initVisionAsync(forceRetry = false) {
     if (res.ok) {
       webcamEl.style.transform = vision.facingMode === "user" ? "scaleX(-1)" : "none";
       btnCameraSwitch.classList.remove("hidden");
-      if (currentStage === "SCARF") {
+      if (currentStage === "SCARF" && scarfStage) {
         scarfStage.enableArCamera();
         refreshScarfControls();
       }
@@ -406,12 +434,13 @@ function ensureFaceLandmarker() {
 }
 
 function setGiftProgress(p) {
+  const gift = getGiftStage();
   const clamped = Math.max(0, Math.min(1, p));
   unwrapProgress = clamped;
   unwrapFill.style.width = `${Math.round(clamped * 100)}%`;
-  giftStage.setProgress(clamped);
+  gift.setProgress(clamped);
 
-  if (giftStage.opened && !unwrapAudioPlayed) {
+  if (gift.opened && !unwrapAudioPlayed) {
     unwrapAudioPlayed = true;
     audio.playUnwrap();
     unwrapHandle.textContent = "✨ 礼物已开启…";
@@ -421,17 +450,18 @@ function setGiftProgress(p) {
 
 function refreshTreeControls() {
   if (currentStage !== "TREE" && currentStage !== "FREE_PLAY") return;
+  const tree = getTreeStage();
   hudControls.innerHTML = "";
 
-  const toggleLabel = treeStage.mode === "STARS" ? "聚拢圣诞树" : "散成繁星";
+  const toggleLabel = tree.mode === "STARS" ? "聚拢圣诞树" : "散成繁星";
   hudControls.appendChild(
     createControlButton(toggleLabel, () => {
-      const next = treeStage.mode === "STARS" ? "TREE" : "STARS";
+      const next = tree.mode === "STARS" ? "TREE" : "STARS";
       if (next !== "TREE") {
-        treeStage.growing = false;
-        treeStage.growthProgress = 1;
+        tree.growing = false;
+        tree.growthProgress = 1;
       }
-      treeStage.setMode(next);
+      tree.setMode(next);
       audio.playSparkle();
       refreshTreeControls();
     }, true)
@@ -439,12 +469,12 @@ function refreshTreeControls() {
 
   hudControls.appendChild(
     createControlButton("查看回忆", () => {
-      if (treeStage.mode === "FOCUS") {
-        treeStage.setMode("TREE");
+      if (tree.mode === "FOCUS") {
+        tree.setMode("TREE");
       } else {
-        treeStage.growing = false;
-        treeStage.growthProgress = 1;
-        treeStage.setMode("FOCUS");
+        tree.growing = false;
+        tree.growthProgress = 1;
+        tree.setMode("FOCUS");
       }
       audio.playSparkle();
       refreshTreeControls();
@@ -491,12 +521,13 @@ function refreshTreeControls() {
 
 function refreshScarfControls() {
   if (currentStage !== "SCARF") return;
+  const scarf = getScarfStage();
   hudControls.innerHTML = "";
   hudControls.appendChild(
     createControlButton("拍一张", () => {
       audio.playShutter();
       renderFrame();
-      const dataUrl = scarfStage.capturePolaroid(
+      const dataUrl = scarf.capturePolaroid(
         webcamEl,
         renderer.domElement,
         vision.facingMode === "user"
@@ -508,13 +539,13 @@ function refreshScarfControls() {
   );
 
   if (cameraAvailable) {
-    if (scarfStage.phase !== "INTRO") {
-      const toggleText = scarfStage.phase === "AR" ? "切换 3D 展示" : "开启 AR 试戴";
+    if (scarf.phase !== "INTRO") {
+      const toggleText = scarf.phase === "AR" ? "切换 3D 展示" : "开启 AR 试戴";
       hudControls.appendChild(
         createControlButton(
           toggleText,
           () => {
-            const next = scarfStage.toggleArOrShowcase();
+            const next = scarf.toggleArOrShowcase();
             setBanner(
               next === "AR"
                 ? "把脸对准镜头即可佩戴围巾 · 单指拖动微调位置"
@@ -588,9 +619,9 @@ function startLetterReveal() {
 function exitAllStages() {
   audio.stopMicBlowDetector();
   santaStage.exit();
-  wishStage.exit();
-  giftStage.exit();
-  scarfStage.exit();
+  if (wishStage) wishStage.exit();
+  if (giftStage) giftStage.exit();
+  if (scarfStage) scarfStage.exit();
 
   unwrapBar.classList.add("hidden");
   blowMeterWrap.classList.add("hidden");
@@ -614,7 +645,7 @@ export function setStage(nextStage) {
     openingScreen.classList.remove("hidden");
     topHud.classList.add("hidden");
     bottomHud.classList.add("hidden");
-    treeStage.setVisible(false);
+    if (treeStage) treeStage.setVisible(false);
     setBanner("");
     return;
   }
@@ -624,7 +655,7 @@ export function setStage(nextStage) {
   bottomHud.classList.remove("hidden");
 
   if (nextStage === "SANTA") {
-    treeStage.setVisible(false);
+    if (treeStage) treeStage.setVisible(false);
     cameraTargetZ = getBaseCameraZ("SANTA");
     camera.position.set(DEFAULT_CAMERA_POS.x, DEFAULT_CAMERA_POS.y, cameraTargetZ);
     setBanner("夜空深处，麋鹿雪橇正踏着星尘飞来…");
@@ -643,18 +674,21 @@ export function setStage(nextStage) {
       }
     );
   } else if (nextStage === "TREE") {
-    treeStage.setVisible(true);
-    treeStage.setStarVisible(true);
-    treeStage.startGrowth();
+    const tree = getTreeStage();
+    tree.setVisible(true);
+    tree.setStarVisible(true);
+    tree.startGrowth();
     treeRotation.x = 0;
     treeRotation.y = 0;
     cameraTargetZ = getBaseCameraZ("TREE");
     audio.playSparkle();
     refreshTreeControls();
   } else if (nextStage === "WISH") {
-    treeStage.setVisible(true);
-    treeStage.setMode("TREE");
-    treeStage.setStarVisible(false);
+    const tree = getTreeStage();
+    const wish = getWishStage();
+    tree.setVisible(true);
+    tree.setMode("TREE");
+    tree.setStarVisible(false);
     treeRotation.x = 0;
     cameraTargetZ = getBaseCameraZ("WISH");
 
@@ -662,10 +696,10 @@ export function setStage(nextStage) {
     blowMeterFill.style.width = "0%";
     setBanner("闭上眼睛许个愿吧，对着麦克风吹气或轻触蜡烛熄灭");
     hudControls.appendChild(
-      createControlButton("吹灭蜡烛", () => wishStage.extinguish())
+      createControlButton("吹灭蜡烛", () => wish.extinguish())
     );
 
-    wishStage.enter({
+    wish.enter({
       onExtinguished: () => {
         audio.playBlowOut();
         audio.stopMicBlowDetector();
@@ -684,21 +718,23 @@ export function setStage(nextStage) {
     });
 
     audio.startMicBlowDetector(
-      () => wishStage.extinguish(),
+      () => wish.extinguish(),
       (energy) => {
-        wishStage.setBlowEnergy(energy);
+        wish.setBlowEnergy(energy);
         blowMeterFill.style.width = `${Math.round(energy * 100)}%`;
       }
     ).then((micOk) => {
-      if (!micOk && currentStage === "WISH" && !wishStage.extinguished) {
+      if (!micOk && currentStage === "WISH" && !wish.extinguished) {
         blowMeterWrap.classList.add("hidden");
         setBanner("默许下心愿，轻触蜡烛或点击按钮吹灭它");
       }
     });
   } else if (nextStage === "GIFT") {
-    treeStage.setVisible(true);
-    treeStage.setStarVisible(true);
-    treeStage.setMode("STARS");
+    const tree = getTreeStage();
+    const gift = getGiftStage();
+    tree.setVisible(true);
+    tree.setStarVisible(true);
+    tree.setMode("STARS");
     cameraTargetZ = getBaseCameraZ("GIFT");
 
     unwrapProgress = 0;
@@ -718,21 +754,23 @@ export function setStage(nextStage) {
       createControlButton("直接拆开礼物 🎁", () => setGiftProgress(1), true)
     );
 
-    giftStage.enter(() => {
+    gift.enter(() => {
       if (currentStage === "GIFT") {
         setStage("SCARF");
       }
     });
   } else if (nextStage === "SCARF") {
-    treeStage.setVisible(true);
-    treeStage.setStarVisible(true);
-    treeStage.setMode("TREE");
+    const tree = getTreeStage();
+    const scarf = getScarfStage();
+    tree.setVisible(true);
+    tree.setStarVisible(true);
+    tree.setMode("TREE");
     cameraTargetZ = getBaseCameraZ("SCARF");
 
     setBanner("一条为你织好的冬日围巾正在从礼盒飞出…");
     ensureFaceLandmarker();
 
-    scarfStage.enter({
+    scarf.enter({
       cameraAvailable,
       onPhaseChange: (phase) => {
         if (currentStage !== "SCARF") return;
@@ -747,16 +785,18 @@ export function setStage(nextStage) {
       }
     });
   } else if (nextStage === "LETTER") {
-    treeStage.setVisible(true);
-    treeStage.setStarVisible(false);
-    treeStage.setMode("STARS");
+    const tree = getTreeStage();
+    tree.setVisible(true);
+    tree.setStarVisible(false);
+    tree.setMode("STARS");
     cameraTargetZ = getBaseCameraZ("LETTER");
     setBanner("");
     startLetterReveal();
   } else if (nextStage === "FREE_PLAY") {
-    treeStage.setVisible(true);
-    treeStage.setStarVisible(true);
-    treeStage.setMode("TREE");
+    const tree = getTreeStage();
+    tree.setVisible(true);
+    tree.setStarVisible(true);
+    tree.setMode("TREE");
     cameraTargetZ = getBaseCameraZ("FREE_PLAY");
     audio.playSparkle();
     refreshTreeControls();
@@ -870,6 +910,17 @@ btnStart.textContent = "轻触开启";
 btnStart.addEventListener("click", handleStartExperience);
 btnStart.addEventListener("touchend", handleStartExperience, { passive: false });
 
+// 首屏按钮立即就绪后，后台错峰预热各幕 3D 对象与环境反射贴图
+setTimeout(() => {
+  if (!scene.environment) {
+    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+  }
+}, 120);
+setTimeout(() => getTreeStage(), 250);
+setTimeout(() => getWishStage(), 900);
+setTimeout(() => getGiftStage(), 1400);
+setTimeout(() => getScarfStage(), 1900);
+
 // Unwrap slider pointer drag
 function updateUnwrapFromPointer(clientX) {
   const rect = unwrapTrack.getBoundingClientRect();
@@ -900,15 +951,16 @@ unwrapTrack.addEventListener("pointercancel", () => {
 
 // Canvas pointer, tap, drag & pinch-zoom interactions
 function handleCanvasTap(clientX, clientY) {
-  if (currentStage === "WISH") {
+  if (currentStage === "WISH" && wishStage) {
     wishStage.extinguish();
     return;
   }
 
   if (currentStage !== "TREE" && currentStage !== "FREE_PLAY") return;
+  const tree = getTreeStage();
 
-  if (treeStage.mode === "FOCUS") {
-    treeStage.setMode("TREE");
+  if (tree.mode === "FOCUS") {
+    tree.setMode("TREE");
     audio.playSparkle();
     refreshTreeControls();
     return;
@@ -919,22 +971,22 @@ function handleCanvasTap(clientX, clientY) {
   pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointerNdc, camera);
 
-  const hits = raycaster.intersectObjects(treeStage.photoMeshGroup.children, true);
+  const hits = raycaster.intersectObjects(tree.photoMeshGroup.children, true);
   if (hits.length > 0) {
     let targetGroup = hits[0].object;
-    while (targetGroup.parent && targetGroup.parent !== treeStage.photoMeshGroup) {
+    while (targetGroup.parent && targetGroup.parent !== tree.photoMeshGroup) {
       targetGroup = targetGroup.parent;
     }
-    if (targetGroup.parent === treeStage.photoMeshGroup) {
-      treeStage.mode = "FOCUS";
-      treeStage.focusTarget = targetGroup;
+    if (targetGroup.parent === tree.photoMeshGroup) {
+      tree.mode = "FOCUS";
+      tree.focusTarget = targetGroup;
       audio.playSparkle();
       refreshTreeControls();
       return;
     }
   }
 
-  treeStage.setMode("FOCUS");
+  tree.setMode("FOCUS");
   audio.playSparkle();
   refreshTreeControls();
 }
@@ -971,7 +1023,7 @@ canvasContainer.addEventListener("pointermove", (e) => {
       if (currentStage === "TREE" || currentStage === "FREE_PLAY") {
         const delta = dist - lastPinchDist;
         cameraTargetZ = clampCameraZoom(cameraTargetZ - delta * 0.08);
-      } else if (currentStage === "SCARF" && scarfStage.isCameraPreviewActive()) {
+      } else if (currentStage === "SCARF" && scarfStage && scarfStage.isCameraPreviewActive()) {
         scarfStage.scaleArScarf(dist / lastPinchDist);
       }
     }
@@ -996,7 +1048,7 @@ canvasContainer.addEventListener("pointermove", (e) => {
   } else if (currentStage === "GIFT") {
     const deltaProgress = Math.abs(dx) / Math.max(220, window.innerWidth * 0.42);
     setGiftProgress(unwrapProgress + deltaProgress);
-  } else if (currentStage === "SCARF" && scarfStage.isCameraPreviewActive()) {
+  } else if (currentStage === "SCARF" && scarfStage && scarfStage.isCameraPreviewActive()) {
     scarfStage.nudgeArScarf(dx * 0.032, -dy * 0.032);
   }
 });
@@ -1053,7 +1105,7 @@ function processVisionFrame(now) {
   lastVisionTick = now;
   vision.lastVideoTime = webcamEl.currentTime;
 
-  if (currentStage === "SCARF" && scarfStage.phase === "AR" && faceReady) {
+  if (currentStage === "SCARF" && scarfStage && scarfStage.phase === "AR" && faceReady) {
     try {
       lastFaceResult = vision.detectFaceNeck(now);
     } catch {
@@ -1086,7 +1138,7 @@ function processVisionFrame(now) {
       setVisionStatus("✋ 手势就绪", true);
     }
 
-    if (currentStage === "TREE" || currentStage === "FREE_PLAY") {
+    if ((currentStage === "TREE" || currentStage === "FREE_PLAY") && treeStage) {
       if (lastHandResult.gesture === "WAVE" && now - lastGestureActionAt > 750) {
         lastGestureActionAt = now;
         treeStage.setMode("STARS");
@@ -1121,18 +1173,18 @@ function processVisionFrame(now) {
 
 // Render helper respecting critical AR alpha rule
 function renderFrame() {
-  const isLiveAr = scarfStage.isCameraPreviewActive();
+  const isLiveAr = Boolean(scarfStage && scarfStage.isCameraPreviewActive());
 
   if (isLiveAr) {
     webcamEl.classList.add("ar-visible");
-    treeStage.setVisible(false);
+    if (treeStage) treeStage.setVisible(false);
     renderer.setClearAlpha(0);
     scene.background = null;
     scene.fog = null;
     renderer.render(scene, camera);
   } else {
     webcamEl.classList.remove("ar-visible");
-    if (currentStage === "SCARF") {
+    if (currentStage === "SCARF" && treeStage) {
       treeStage.setVisible(true);
     }
     scene.background = DARK_BG;
@@ -1148,12 +1200,7 @@ let fpsSmooth = 60;
 let lastDebugUpdate = 0;
 
 function animate(now) {
-  loadSavedPhotos().then((items) => {
-  savedPhotos = items;
-  syncTreePhotos();
-});
-
-requestAnimationFrame(animate);
+  requestAnimationFrame(animate);
 
   const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
   lastFrameTime = now;
@@ -1167,7 +1214,7 @@ requestAnimationFrame(animate);
   if (currentStage === "SANTA") {
     santaStage.update(dt);
   }
-  if (treeStage.root.visible) {
+  if (treeStage && treeStage.root.visible) {
     const isHandRotating =
       (currentStage === "TREE" || currentStage === "FREE_PLAY") &&
       handReady &&
@@ -1189,13 +1236,13 @@ requestAnimationFrame(animate);
         : 0.16;
     treeStage.update(dt, camera, treeRotation, autoRot);
   }
-  if (currentStage === "WISH") {
+  if (currentStage === "WISH" && wishStage) {
     wishStage.update(dt);
   }
-  if (currentStage === "GIFT") {
+  if (currentStage === "GIFT" && giftStage) {
     giftStage.update(dt);
   }
-  if (currentStage === "SCARF") {
+  if (currentStage === "SCARF" && scarfStage) {
     scarfStage.cameraAvailable = cameraAvailable;
     scarfStage.update(dt, lastFaceResult, camera);
   }
@@ -1210,9 +1257,9 @@ requestAnimationFrame(animate);
       `cam: ${cameraAvailable ? vision.facingMode : "off"}`,
       `handReady: ${handReady} | hands: ${lastHandResult.handCount} (${lastHandResult.gesture})`,
       `faceReady: ${faceReady} | face: ${Boolean(lastFaceResult?.detected)}`,
-      `scarfPhase: ${scarfStage.phase} | arLive: ${scarfStage.isLiveArShowing()}`,
-      `treeMode: ${treeStage.mode} | camZ: ${camera.position.z.toFixed(1)}`,
-      `unwrap: ${(unwrapProgress * 100).toFixed(0)}% | blow: ${(wishStage.blowEnergy * 100).toFixed(0)}%`
+      `scarfPhase: ${scarfStage?.phase || "-"} | arLive: ${Boolean(scarfStage?.isLiveArShowing())}`,
+      `treeMode: ${treeStage?.mode || "-"} | camZ: ${camera.position.z.toFixed(1)}`,
+      `unwrap: ${(unwrapProgress * 100).toFixed(0)}% | blow: ${((wishStage?.blowEnergy || 0) * 100).toFixed(0)}%`
     ].join("\n");
   }
 }

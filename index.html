@@ -7,14 +7,25 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Happy Birthday &amp; Merry Christmas</title>
   <link rel="stylesheet" href="./src/styles.css">
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "./vendor/three/three.module.js",
-      "three/addons/": "./vendor/three/addons/",
-      "@mediapipe/tasks-vision": "./vendor/mediapipe/vision_bundle.mjs"
-    }
-  }
+  <script>
+    (function () {
+      var useCdn = location.hostname.endsWith(".github.io");
+      if (useCdn) {
+        document.write('<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>');
+      }
+      var imports = useCdn
+        ? {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+            "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/vision_bundle.mjs"
+          }
+        : {
+            "three": "./vendor/three/three.module.min.js",
+            "three/addons/": "./vendor/three/addons/",
+            "@mediapipe/tasks-vision": "./vendor/mediapipe/vision_bundle.mjs"
+          };
+      document.write('<script type="importmap">' + JSON.stringify({ imports: imports }) + '<\/script>');
+    })();
   </script>
 </head>
 <body>

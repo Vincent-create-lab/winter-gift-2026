@@ -7,8 +7,8 @@ function writeAscii(view, offset, text) {
 }
 
 function createMusicBoxWavUrl() {
-  const sampleRate = 22050;
-  // ~18 秒无缝循环的温暖八音盒旋律（C 大调生日祝福 + 冬夜分解和弦伴奏）
+  const sampleRate = 11025;
+  // ~18 秒无缝循环的温暖八音盒旋律（11025Hz 快速合成，移动端仅需 <20ms）
   const notes = [
     { f: 392.0, bass: 196.0, d: 0.44 },
     { f: 392.0, bass: 0, d: 0.44 },
@@ -57,26 +57,23 @@ function createMusicBoxWavUrl() {
     const len = Math.floor(decaySec * sampleRate);
     const w1 = 2 * Math.PI * freq;
     const w2 = 2 * Math.PI * freq * 2;
-    const w3 = 2 * Math.PI * freq * 3;
+    const damp = 3.2 / decaySec;
 
     for (let i = 0; i < len; i++) {
       const idx = startIdx + i;
       if (idx >= totalSamples) break;
       const t = i / sampleRate;
-      const env = Math.min(1, t / 0.012) * Math.exp(-t * (3.1 / decaySec));
-      const wave =
-        Math.sin(w1 * t) * 0.72 +
-        Math.sin(w2 * t) * 0.21 * Math.exp(-t * 2.5) +
-        Math.sin(w3 * t) * 0.07 * Math.exp(-t * 4.2);
+      const env = Math.min(1, t / 0.012) * Math.exp(-t * damp);
+      const wave = Math.sin(w1 * t) * 0.78 + Math.sin(w2 * t) * 0.22 * Math.exp(-t * 2.8);
       mix[idx] += wave * amp * env;
     }
   };
 
   let cursorSec = 0;
   for (const n of notes) {
-    addCelestaVoice(cursorSec, n.f, 0.38, Math.max(1.25, n.d + 0.65));
+    addCelestaVoice(cursorSec, n.f, 0.4, Math.min(1.05, n.d + 0.45));
     if (n.bass > 0) {
-      addCelestaVoice(cursorSec, n.bass, 0.16, Math.max(1.6, n.d + 0.9));
+      addCelestaVoice(cursorSec, n.bass, 0.16, Math.min(1.2, n.d + 0.55));
     }
     cursorSec += n.d;
   }
@@ -126,14 +123,23 @@ export class GiftAudio {
     this.micStream = null;
     this.micTimer = null;
 
-    // 预先生成本地八音盒 WAV，确保在点击手势内同步 .play() 100% 在 iOS/iPadOS 生效
-    this.fallbackWavUrl = createMusicBoxWavUrl();
+    this.fallbackWavUrl = null;
+    this.bgmReady = false;
     this.bgmEl = new Audio();
     this.bgmEl.loop = true;
     this.bgmEl.preload = "auto";
     this.bgmEl.volume = 0.72;
     this.bgmEl.setAttribute("playsinline", "");
     this.bgmEl.setAttribute("webkit-playsinline", "");
+
+    // 首屏渲染后再后台预生成八音盒 WAV，避免阻塞页面启动
+    setTimeout(() => this.ensureBgmReady(), 80);
+  }
+
+  ensureBgmReady() {
+    if (this.bgmReady) return;
+    this.bgmReady = true;
+    this.fallbackWavUrl = createMusicBoxWavUrl();
 
     if (this.bgmUrl) {
       this.bgmEl.src = this.bgmUrl;
@@ -156,6 +162,7 @@ export class GiftAudio {
 
   unlock() {
     this.started = true;
+    this.ensureBgmReady();
 
     // 1) 同步播放原生 <audio> 八音盒（iOS Safari 静音键之外最稳妥的通道）
     try {
