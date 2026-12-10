@@ -34,6 +34,7 @@ export class MediaVision {
   constructor(videoEl) {
     this.video = videoEl;
     this.stream = null;
+    this.micPermissionGranted = false;
     this.facingMode = "user"; // iPad / 手机优先前置摄像头
     this.mpModule = null;
     this.vision = null;
@@ -68,7 +69,7 @@ export class MediaVision {
     }
   }
 
-  async initCamera(retried = false) {
+  async initCamera(retried = false, requestAudio = false) {
     if (!navigator.mediaDevices?.getUserMedia) {
       return { ok: false, reason: "unsupported" };
     }
@@ -78,15 +79,39 @@ export class MediaVision {
       this.video.setAttribute("webkit-playsinline", "");
       this.video.muted = true;
 
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: this.facingMode,
-          width: { ideal: isMobile ? 480 : 1280 },
-          height: { ideal: isMobile ? 360 : 720 },
-          frameRate: { ideal: 30 }
-        },
-        audio: false
-      });
+      const videoConstraints = {
+        facingMode: this.facingMode,
+        width: { ideal: isMobile ? 480 : 1280 },
+        height: { ideal: isMobile ? 360 : 720 },
+        frameRate: { ideal: 30 }
+      };
+
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraints,
+          audio: Boolean(requestAudio)
+        });
+        if (requestAudio) {
+          this.micPermissionGranted = true;
+          // 立即释放音频轨，防止 iOS Safari 音量切入通话听筒模式，同时保留麦克风授权
+          stream.getAudioTracks().forEach((t) => {
+            t.stop();
+            stream.removeTrack(t);
+          });
+        }
+      } catch (err) {
+        if (requestAudio) {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraints,
+            audio: false
+          });
+        } else {
+          throw err;
+        }
+      }
+
+      this.stream = stream;
       this.video.srcObject = this.stream;
       await this.video.play().catch(() => {});
 
@@ -94,13 +119,13 @@ export class MediaVision {
       const caps = track?.getCapabilities ? track.getCapabilities() : null;
       if (!retried && caps?.facingMode?.length && !caps.facingMode.includes(this.facingMode)) {
         this.facingMode = this.facingMode === "user" ? "environment" : "user";
-        return await this.initCamera(true);
+        return await this.initCamera(true, false);
       }
       return { ok: true };
     } catch (err) {
       if (!retried) {
         this.facingMode = this.facingMode === "user" ? "environment" : "user";
-        return await this.initCamera(true);
+        return await this.initCamera(true, false);
       }
       return { ok: false, reason: err?.name || "denied" };
     }
@@ -357,7 +382,7 @@ export class MediaVision {
 
     const isMirrored = this.facingMode === "user";
     const rawNeckX = isMirrored ? 1 - chin.x : chin.x;
-    const rawNeckY = chin.y + faceHeight * 0.36;
+    const rawNeckY = chin.y + faceHeight * 0.28;
     const rawRoll =
       Math.atan2(rightCheek.y - leftCheek.y, rightCheek.x - leftCheek.x) * (isMirrored ? -1 : 1);
 

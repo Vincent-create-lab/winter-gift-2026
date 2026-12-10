@@ -77,81 +77,93 @@ export class ScarfStage {
   }
 
   _buildArNeckScarf() {
-    // AR 佩戴专用围巾：参考图 2 披搭造型（饱满折领环绕颈部 + 右前宽幅垂坠格纹主片与织唛 + 左侧微露副尾端 + 奶油流苏）
+    // AR 佩戴专用围巾：宽幅舒展羊绒披肩造型（肩部环绕宽披肩 + 右前展开宽格纹主片与织唛 + 左侧舒展斜搭片 + 饱满流苏）
     this.arGroup = new THREE.Group();
     this.arGroup.visible = false;
 
     const plaidMat = new THREE.MeshStandardMaterial({
       map: this.plaidTex,
-      color: 0xcab496,
-      roughness: 0.92,
+      color: 0xd4c2a8,
+      roughness: 0.96,
       metalness: 0.0,
       side: THREE.DoubleSide
     });
     const panelMat = new THREE.MeshStandardMaterial({
       map: this.panelTex,
-      color: 0xcab496,
-      roughness: 0.92,
+      color: 0xd4c2a8,
+      roughness: 0.96,
       metalness: 0.0,
       side: THREE.DoubleSide
     });
 
-    // 1. 贴合锁骨与脖颈的饱满羊绒折领环
-    const collarPoints = [];
-    for (let i = 0; i <= 24; i++) {
-      const a = (i / 24) * Math.PI * 1.45 - Math.PI * 0.725;
-      collarPoints.push(
-        new THREE.Vector3(Math.sin(a) * 1.18, -Math.cos(a) * 0.22 + 0.12, Math.cos(a) * 0.82)
-      );
+    // 1. 宽幅舒展绕肩披领（横跨双肩、柔和褶皱包裹锁骨）
+    const shawlGeo = new THREE.PlaneGeometry(3.85, 1.35, 28, 12);
+    const sPos = shawlGeo.attributes.position;
+    for (let i = 0; i < sPos.count; i++) {
+      const bx = sPos.getX(i);
+      const by = sPos.getY(i);
+      const u = (bx + 1.925) / 3.85;
+      const v = (by + 0.675) / 1.35;
+      const angle = (u - 0.5) * Math.PI * 0.92;
+      const x = bx * 0.95;
+      const z = Math.cos(angle) * 0.72 - 0.14 + Math.sin(v * Math.PI * 2.5) * 0.06;
+      const y = by - Math.cos(angle) * 0.22 + Math.sin(v * Math.PI * 3.5) * 0.08;
+      sPos.setXYZ(i, x, y, z);
     }
-    const collarMesh = new THREE.Mesh(
-      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(collarPoints), 36, 0.4, 16, false),
-      plaidMat
-    );
-    collarMesh.scale.set(1.02, 0.62, 0.88);
-    this.arGroup.add(collarMesh);
+    shawlGeo.computeVertexNormals();
+    const shawlMesh = new THREE.Mesh(shawlGeo, plaidMat);
+    shawlMesh.position.set(0, 0.12, 0.28);
+    shawlMesh.rotation.x = -0.22;
+    this.arGroup.add(shawlMesh);
 
-    // 领前斜搭折叠围片，自然衔接下方垂坠主片
-    const lapelGeo = new THREE.PlaneGeometry(1.75, 0.86, 12, 8);
-    const lapel = new THREE.Mesh(lapelGeo, plaidMat);
-    lapel.position.set(0.06, -0.26, 0.92);
-    lapel.rotation.set(-0.22, 0, -0.14);
-    this.arGroup.add(lapel);
+    const fringeMat = new THREE.MeshStandardMaterial({
+      color: 0xefe3cf,
+      roughness: 0.9,
+      metalness: 0.0
+    });
 
-    // 2. 左侧肩后半隐副尾端（增加层次感）
-    this.backTailGeo = new THREE.PlaneGeometry(0.95, 2.15, 8, 16);
+    // 2. 左侧肩部舒展垂片 + 14 根奶油流苏
+    const leftGroup = new THREE.Group();
+    leftGroup.position.set(-0.96, -1.5, 0.65);
+    leftGroup.rotation.set(0.06, 0.08, 0.13);
+    this.arGroup.add(leftGroup);
+
+    this.backTailGeo = new THREE.PlaneGeometry(1.48, 2.5, 14, 22);
     this.backTailBase = Float32Array.from(this.backTailGeo.attributes.position.array);
     this.backTail = new THREE.Mesh(this.backTailGeo, plaidMat);
-    this.backTail.position.set(-0.66, -1.25, 0.42);
-    this.backTail.rotation.set(0.06, 0.12, 0.1);
-    this.arGroup.add(this.backTail);
-
-    // 3. 前胸主垂坠格纹片（宽幅带织唛，正对镜头展示）
-    this.frontPanelGeo = new THREE.PlaneGeometry(1.52, 3.25, 14, 28);
-    this.frontPanelBase = Float32Array.from(this.frontPanelGeo.attributes.position.array);
-    this.frontPanel = new THREE.Mesh(this.frontPanelGeo, panelMat);
-    this.frontPanel.position.set(0.24, -1.85, 0.96);
-    this.frontPanel.rotation.set(0.04, -0.05, -0.04);
-    this.arGroup.add(this.frontPanel);
-
-    // 4. 细腻奶油色羊绒流苏（主片底端 15 根 + 副尾端 9 根）
-    const fringeMat = new THREE.MeshStandardMaterial({ color: 0xefe3cf, roughness: 0.68 });
-    this.arFrontTassels = [];
-    for (let i = -7; i <= 7; i++) {
-      const tassel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.013, 0.42, 6), fringeMat);
-      tassel.position.set(0.24 + i * 0.098, -3.66, 0.96);
-      tassel.userData = { baseX: 0.24 + i * 0.098, phase: i * 0.5 };
-      this.arGroup.add(tassel);
-      this.arFrontTassels.push(tassel);
-    }
+    leftGroup.add(this.backTail);
 
     this.arBackTassels = [];
-    for (let i = -4; i <= 4; i++) {
-      const tassel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.012, 0.34, 6), fringeMat);
-      tassel.position.set(-0.66 + i * 0.1, -2.46, 0.42);
-      tassel.userData = { baseX: -0.66 + i * 0.1, phase: i * 0.6 + 1.2 };
-      this.arGroup.add(tassel);
+    for (let i = 0; i < 14; i++) {
+      const u = i / 13 - 0.5;
+      const x = u * 1.52;
+      const tassel = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.012, 0.38, 6), fringeMat);
+      tassel.position.set(x, -1.42, 0.02);
+      tassel.userData = { baseX: x, phase: i * 0.45 + 1.0 };
+      leftGroup.add(tassel);
       this.arBackTassels.push(tassel);
+    }
+
+    // 3. 右前主垂坠宽幅格纹片（下摆自然外扩、织唛清晰展示）+ 18 根奶油流苏
+    const frontGroup = new THREE.Group();
+    frontGroup.position.set(0.42, -1.85, 0.95);
+    frontGroup.rotation.set(0.04, -0.04, -0.05);
+    this.arGroup.add(frontGroup);
+
+    this.frontPanelGeo = new THREE.PlaneGeometry(1.9, 3.25, 18, 28);
+    this.frontPanelBase = Float32Array.from(this.frontPanelGeo.attributes.position.array);
+    this.frontPanel = new THREE.Mesh(this.frontPanelGeo, panelMat);
+    frontGroup.add(this.frontPanel);
+
+    this.arFrontTassels = [];
+    for (let i = 0; i < 18; i++) {
+      const u = i / 17 - 0.5;
+      const x = u * 2.02;
+      const tassel = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.013, 0.45, 6), fringeMat);
+      tassel.position.set(x, -1.84, 0.02);
+      tassel.userData = { baseX: x, phase: i * 0.42 };
+      frontGroup.add(tassel);
+      this.arFrontTassels.push(tassel);
     }
 
     this.group.add(this.arGroup);
@@ -172,8 +184,8 @@ export class ScarfStage {
     this.introScarf.visible = true;
     this.showcaseGroup.visible = false;
     this.arGroup.visible = false;
-    this.arGroup.position.set(0, -2.2, 20);
-    this.arGroup.scale.setScalar(2.1);
+    this.arGroup.position.set(0, -1.9, 20);
+    this.arGroup.scale.setScalar(2.15);
     this.arGroup.rotation.set(0, 0, 0);
     this.group.visible = true;
     this._clearTrail();
@@ -209,8 +221,8 @@ export class ScarfStage {
       this.introScarf.visible = false;
       this.showcaseGroup.visible = false;
       this.arGroup.visible = true;
-      this.arGroup.position.set(this.manualOffsetX, -2.2 + this.manualOffsetY, 20);
-      this.arGroup.scale.setScalar(2.1 * this.manualScale);
+      this.arGroup.position.set(this.manualOffsetX, -1.9 + this.manualOffsetY, 20);
+      this.arGroup.scale.setScalar(2.15 * this.manualScale);
       if (this.onPhaseChange) this.onPhaseChange("AR");
     }
   }
@@ -290,28 +302,31 @@ export class ScarfStage {
   }
 
   _deformArPanels() {
-    // 主垂坠前片轻微布料褶皱 + 柔和呼吸摆动
+    // 主垂坠前片向底边自然微扩 + 柔顺织物折痕与摆动
     const fPos = this.frontPanelGeo.attributes.position;
     for (let i = 0; i < fPos.count; i++) {
       const bx = this.frontPanelBase[i * 3];
       const by = this.frontPanelBase[i * 3 + 1];
-      const drop = Math.max(0, (1.625 - by) / 3.25); // 0 上领口 -> 1 下摆
-      const foldZ = Math.cos(bx * 3.8) * 0.055;
+      const drop = Math.max(0, (1.625 - by) / 3.25);
+      const flareX = bx * (1 + drop * 0.12);
+      const foldZ = Math.cos(bx * 3.2) * 0.065;
       const swayZ = Math.sin(this.elapsed * 2.1 + by * 1.6) * 0.09 * drop;
       const swayX = Math.cos(this.elapsed * 1.7 + by * 1.3) * 0.05 * drop;
-      fPos.setXYZ(i, bx + swayX, by, foldZ + swayZ);
+      fPos.setXYZ(i, flareX + swayX, by, foldZ + swayZ);
     }
     fPos.needsUpdate = true;
     this.frontPanelGeo.computeVertexNormals();
 
-    // 副尾端柔和随动
+    // 左侧肩片自然微扩与柔和随动
     const bPos = this.backTailGeo.attributes.position;
     for (let i = 0; i < bPos.count; i++) {
       const bx = this.backTailBase[i * 3];
       const by = this.backTailBase[i * 3 + 1];
-      const drop = Math.max(0, (1.075 - by) / 2.15);
+      const drop = Math.max(0, (1.25 - by) / 2.5);
+      const flareX = bx * (1 + drop * 0.08);
+      const foldZ = Math.cos(bx * 2.9) * 0.05;
       const swayZ = Math.sin(this.elapsed * 1.9 + by * 1.5 + 1.1) * 0.07 * drop;
-      bPos.setXYZ(i, bx, by, swayZ);
+      bPos.setXYZ(i, flareX, by, foldZ + swayZ);
     }
     bPos.needsUpdate = true;
     this.backTailGeo.computeVertexNormals();
@@ -357,8 +372,8 @@ export class ScarfStage {
         if (this.phase === "AR") {
           this.showcaseGroup.visible = false;
           this.arGroup.visible = true;
-          this.arGroup.position.set(0, -2.2, 20);
-          this.arGroup.scale.setScalar(camera.aspect < 1 ? 2.05 : 2.35);
+          this.arGroup.position.set(0, -1.9, 20);
+          this.arGroup.scale.setScalar(camera.aspect < 1 ? 2.15 : 2.45);
         } else {
           this.arGroup.visible = false;
           this.showcaseGroup.visible = true;
@@ -392,9 +407,9 @@ export class ScarfStage {
 
         const targetX = (faceResult.neckX - 0.5) * vW + this.manualOffsetX;
         const targetY = camera.position.y + (0.5 - faceResult.neckY) * vH + this.manualOffsetY;
-        const scaleMult = isPortrait ? 0.58 : 0.48;
+        const scaleMult = isPortrait ? 0.68 : 0.56;
         const targetScale =
-          Math.max(1.25, Math.min(4.6, faceResult.faceWidth * vW * scaleMult)) * this.manualScale;
+          Math.max(1.35, Math.min(5.2, faceResult.faceWidth * vW * scaleMult)) * this.manualScale;
 
         const k = Math.min(1, dt * 11);
         this.arGroup.position.lerp(new THREE.Vector3(targetX, targetY, planeZ), k);
@@ -407,10 +422,10 @@ export class ScarfStage {
         );
       } else {
         this.noFaceTimer += dt;
-        const defaultScale = (isPortrait ? 2.05 : 2.35) * this.manualScale;
+        const defaultScale = (isPortrait ? 2.15 : 2.45) * this.manualScale;
         const targetPos = new THREE.Vector3(
           this.manualOffsetX,
-          -2.2 + this.manualOffsetY + Math.sin(this.elapsed * 1.4) * 0.12,
+          -1.9 + this.manualOffsetY + Math.sin(this.elapsed * 1.4) * 0.12,
           planeZ
         );
         this.arGroup.position.lerp(targetPos, Math.min(1, dt * 6));

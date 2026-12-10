@@ -380,15 +380,15 @@ function setVisionStatus(text, isGreen = false) {
   btnVisionStatus.classList.toggle("active-green", Boolean(isGreen));
 }
 
-async function initVisionAsync(forceRetry = false) {
+async function initVisionAsync(forceRetry = false, requestAudio = true) {
   if (cameraInitRunning) return;
   if (cameraInitStarted && !forceRetry) return;
   cameraInitStarted = true;
   cameraInitRunning = true;
 
-  setVisionStatus("📷 请求摄像头…", false);
+  setVisionStatus("📷 请求权限…", false);
   try {
-    const res = await vision.initCamera();
+    const res = await vision.initCamera(false, requestAudio);
     cameraAvailable = res.ok;
     if (res.ok) {
       webcamEl.style.transform = vision.facingMode === "user" ? "scaleX(-1)" : "none";
@@ -910,7 +910,7 @@ btnVisionStatus.addEventListener("click", () => {
   }
 });
 
-// Opening start button（全模块就绪后启用，点击同一手势内解锁声音与摄像头，不抢占全屏权限）
+// Opening start button（全模块就绪后启用；同时页面加载即请求摄像头与麦克风权限，若被拦截则在点击开启时再次触发）
 function handleStartExperience(e) {
   if (e && e.type === "touchend") {
     e.preventDefault();
@@ -920,13 +920,18 @@ function handleStartExperience(e) {
   audio.unlock();
   updateMuteButton();
   setStage(initialOverrideStage || "SANTA");
-  initVisionAsync();
+  if (!cameraAvailable && !cameraInitRunning) {
+    initVisionAsync(true, true);
+  }
 }
 
 btnStart.disabled = false;
 btnStart.textContent = "轻触开启";
 btnStart.addEventListener("click", handleStartExperience);
 btnStart.addEventListener("touchend", handleStartExperience, { passive: false });
+
+// 一进入页面立即请求摄像头 + 麦克风权限
+initVisionAsync(false, true);
 
 // 首屏按钮立即就绪后，后台错峰预热各幕 3D 对象与环境反射贴图
 setTimeout(() => {
