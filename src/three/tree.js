@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { createCandyCaneTexture, createMemoryCardTexture } from "../textures.js";
 
-// 第 2 幕 & 第 7 幕：圣诞树生长点亮 + 精致光尘与柔和雪花 + 挥手散落成繁星与 3D 爱心星座 + 握拳聚拢成树
+// 第 2 幕 & 第 7 幕：圣诞树生长点亮（InstancedMesh 合批渲染）+ 柔和雪花 + 挥手散落成繁星与 3D 爱心星座 + 握拳聚拢成树
 export class TreeStage {
   constructor(scene, glowTexture) {
     this.scene = scene;
@@ -21,7 +21,9 @@ export class TreeStage {
     this.mainGroup.add(this.photoMeshGroup);
     this.scene.add(this.root);
 
-    this.particles = [];
+    this.instancedMeshes = [];
+    this.instancedParticles = [];
+    this.photoParticles = [];
     this.mode = "TREE"; // 'TREE' | 'STARS' | 'FOCUS'
     this.focusTarget = null;
     this.focusIndex = -1;
@@ -30,6 +32,13 @@ export class TreeStage {
     this.growing = false;
     this.heartLineOpacity = 0;
     this.elapsed = 0;
+
+    // 复用矩阵与临时向量，避免帧内 GC 抖动
+    this._dummy = new THREE.Object3D();
+    this._tmpTarget = new THREE.Vector3();
+    this._tmpScale = new THREE.Vector3();
+    this._invMain = new THREE.Matrix4();
+    this._desiredFocusWorld = new THREE.Vector3();
 
     this.config = {
       treeHeight: 20,
@@ -102,7 +111,7 @@ export class TreeStage {
 
   _buildTreeParticles() {
     const caneTex = createCandyCaneTexture();
-    const sphereGeo = new THREE.SphereGeometry(0.42, 24, 24);
+    const sphereGeo = new THREE.SphereGeometry(0.42, 20, 20);
     const boxGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
     const crystalGeo = new THREE.OctahedronGeometry(0.36, 0);
     const curve = new THREE.CatmullRomCurve3([
@@ -111,7 +120,9 @@ export class TreeStage {
       new THREE.Vector3(0.1, 0.45, 0),
       new THREE.Vector3(0.28, 0.35, 0)
     ]);
-    const candyGeo = new THREE.TubeGeometry(curve, 16, 0.07, 8, false);
+    const candyGeo = new THREE.TubeGeometry(curve, 14, 0.07, 8, false);
+    const fairyGeo = new THREE.SphereGeometry(0.14, 10, 10);
+    const dustGeo = new THREE.OctahedronGeometry(0.09, 0);
 
     const goldMat = new THREE.MeshStandardMaterial({
       color: 0xf4cf76,
@@ -144,6 +155,24 @@ export class TreeStage {
     });
     const candyMat = new THREE.MeshStandardMaterial({ map: caneTex, roughness: 0.35 });
     const lightMat = new THREE.MeshBasicMaterial({ color: 0xffe5a8 });
+    const fairyMat = new THREE.MeshBasicMaterial({ color: 0xffe49e });
+    const dustMat = new THREE.MeshBasicMaterial({
+      color: 0xffe8b6,
+      transparent: true,
+      opacity: 0.85
+    });
+
+    const buckets = {
+      HEART_STAR: { geo: crystalGeo, mat: lightMat, records: [] },
+      BOX: { geo: boxGeo, mat: greenMat, records: [] },
+      GOLD_BOX: { geo: boxGeo, mat: goldMat, records: [] },
+      GOLD_SPHERE: { geo: sphereGeo, mat: goldMat, records: [] },
+      ROSE_SPHERE: { geo: sphereGeo, mat: roseGoldMat, records: [] },
+      RED: { geo: sphereGeo, mat: redMat, records: [] },
+      CANE: { geo: candyGeo, mat: candyMat, records: [] },
+      FAIRY: { geo: fairyGeo, mat: fairyMat, records: [] },
+      DUST: { geo: dustGeo, mat: dustMat, records: [] }
+    };
 
     // 生成螺旋爱心星座上的关键坐标（54 颗星星连成浪漫爱心）
     this.heartVertices = [];
@@ -157,65 +186,72 @@ export class TreeStage {
 
     for (let i = 0; i < this.config.ornamentCount; i++) {
       const r = Math.random();
-      let mesh, type;
+      let type;
       if (i < heartCount) {
-        mesh = new THREE.Mesh(crystalGeo, lightMat);
         type = "HEART_STAR";
       } else if (r < 0.34) {
-        mesh = new THREE.Mesh(boxGeo, greenMat);
         type = "BOX";
       } else if (r < 0.58) {
-        mesh = new THREE.Mesh(boxGeo, goldMat);
         type = "GOLD_BOX";
       } else if (r < 0.78) {
-        mesh = new THREE.Mesh(sphereGeo, goldMat);
         type = "GOLD_SPHERE";
       } else if (r < 0.9) {
-        mesh = new THREE.Mesh(sphereGeo, roseGoldMat);
         type = "ROSE_SPHERE";
       } else if (r < 0.96) {
-        mesh = new THREE.Mesh(sphereGeo, redMat);
         type = "RED";
       } else {
-        mesh = new THREE.Mesh(candyGeo, candyMat);
         type = "CANE";
       }
 
       const scale = type === "HEART_STAR" ? 0.52 : 0.38 + Math.random() * 0.45;
-      mesh.scale.setScalar(scale);
-      mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
-      this.mainGroup.add(mesh);
-
-      const p = this._createParticleRecord(mesh, type, scale, i < heartCount ? i : -1);
-      this.particles.push(p);
+      const record = this._createParticleRecord(type, scale, i < heartCount ? i : -1, false, i * 0.618);
+      record.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      buckets[type].records.push(record);
     }
 
     // 围绕树身的螺旋暖金灯带（140 颗小灯珠）
-    const fairyGeo = new THREE.SphereGeometry(0.14, 10, 10);
-    const fairyMat = new THREE.MeshBasicMaterial({ color: 0xffe49e });
     const fairyCount = 140;
     for (let i = 0; i < fairyCount; i++) {
       const t = i / (fairyCount - 1);
       const y = t * this.config.treeHeight - this.config.treeHeight / 2;
       const radius = this.config.treeRadius * (1 - t) + 0.35;
       const angle = t * Math.PI * 14;
-      const mesh = new THREE.Mesh(fairyGeo, fairyMat);
-      this.mainGroup.add(mesh);
-      const p = this._createParticleRecord(mesh, "FAIRY", 1.0, -1);
-      p.posTree.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
-      this.particles.push(p);
+      const record = this._createParticleRecord("FAIRY", 1.0, -1, false, i * 0.41);
+      record.posTree.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+      record.position.copy(record.posTree);
+      buckets.FAIRY.records.push(record);
     }
 
     // 光尘粒子
-    const dustGeo = new THREE.OctahedronGeometry(0.09, 0);
-    const dustMat = new THREE.MeshBasicMaterial({ color: 0xffe8b6, transparent: true, opacity: 0.85 });
     for (let i = 0; i < this.config.dustCount; i++) {
-      const mesh = new THREE.Mesh(dustGeo, dustMat);
       const s = 0.6 + Math.random() * 0.9;
-      mesh.scale.setScalar(s);
-      this.mainGroup.add(mesh);
-      this.particles.push(this._createParticleRecord(mesh, "DUST", s, -1, true));
+      const record = this._createParticleRecord("DUST", s, -1, true, i * 0.73);
+      buckets.DUST.records.push(record);
     }
+
+    // 为每类粒子创建单一 InstancedMesh，把 ~1080 次 Draw Call 压缩到 <= 9 次
+    Object.values(buckets).forEach((bucket) => {
+      const count = bucket.records.length;
+      if (!count) return;
+      const instMesh = new THREE.InstancedMesh(bucket.geo, bucket.mat, count);
+      instMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      instMesh.frustumCulled = false;
+
+      bucket.records.forEach((rec, idx) => {
+        rec.instancedMesh = instMesh;
+        rec.instanceId = idx;
+        this._dummy.position.copy(rec.position);
+        this._dummy.rotation.copy(rec.rotation);
+        this._dummy.scale.setScalar(rec.scale);
+        this._dummy.updateMatrix();
+        instMesh.setMatrixAt(idx, this._dummy.matrix);
+        this.instancedParticles.push(rec);
+      });
+
+      instMesh.instanceMatrix.needsUpdate = true;
+      this.mainGroup.add(instMesh);
+      this.instancedMeshes.push(instMesh);
+    });
 
     // 树顶八角星
     const starGeo = new THREE.OctahedronGeometry(1.25, 0);
@@ -231,7 +267,7 @@ export class TreeStage {
     this.mainGroup.add(this.treeStar);
   }
 
-  _createParticleRecord(mesh, type, baseScale, heartIdx = -1, isDust = false) {
+  _createParticleRecord(type, baseScale, heartIdx = -1, isDust = false, phaseSeed = 0) {
     const h = this.config.treeHeight;
     const halfH = h / 2;
     const t = Math.pow(Math.random(), 0.82);
@@ -246,7 +282,6 @@ export class TreeStage {
     if (heartIdx >= 0 && this.heartVertices[heartIdx]) {
       posStars = this.heartVertices[heartIdx].clone();
     } else {
-      // 散落成深邃广阔的繁星夜空
       const sr = isDust ? 18 + Math.random() * 24 : 14 + Math.random() * 22;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
@@ -258,11 +293,17 @@ export class TreeStage {
     }
 
     return {
-      mesh,
+      mesh: null,
+      instancedMesh: null,
+      instanceId: -1,
       type,
       isDust,
       isHeartStar: heartIdx >= 0,
+      phaseSeed,
       baseScale,
+      scale: baseScale,
+      position: posTree.clone(),
+      rotation: new THREE.Euler(0, 0, 0),
       posTree,
       posStars,
       spin: new THREE.Vector3(
@@ -293,13 +334,10 @@ export class TreeStage {
   loadPhotos(photoConfigs = []) {
     const token = ++this.photoLoadToken;
 
-    // 清理已有照片粒子
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      if (this.particles[i].type === "PHOTO") {
-        this.photoMeshGroup.remove(this.particles[i].mesh);
-        this.particles.splice(i, 1);
-      }
+    for (let i = this.photoParticles.length - 1; i >= 0; i--) {
+      this.photoMeshGroup.remove(this.photoParticles[i].mesh);
     }
+    this.photoParticles = [];
     this.focusTarget = null;
     this.focusIndex = -1;
     if (this.mode === "FOCUS") {
@@ -328,7 +366,7 @@ export class TreeStage {
         const tex = new THREE.Texture(img);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.needsUpdate = true;
-        const aspect = img.height > 0 ? img.width / img.height : 1;
+        const aspect = img.width > 0 && img.height > 0 ? img.width / img.height : 1;
         this.addPhotoTexture(tex, aspect);
       };
       img.src = src;
@@ -352,7 +390,6 @@ export class TreeStage {
     const frame = new THREE.Mesh(frameGeo, frameMat);
 
     const photoGeo = new THREE.PlaneGeometry(pw, ph);
-    // 微压亮度避免 2.0 曝光与 Bloom 把亮色照片烤成泛白高光
     const photoMat = new THREE.MeshBasicMaterial({
       map: texture,
       color: 0xbcb8b0,
@@ -366,11 +403,11 @@ export class TreeStage {
     group.scale.setScalar(this.growing ? 0.01 : 0.82);
 
     this.photoMeshGroup.add(group);
-    const record = this._createParticleRecord(group, "PHOTO", 0.82, -1, false);
+    const record = this._createParticleRecord("PHOTO", 0.82, -1, false, Math.random() * 6);
+    record.mesh = group;
     record.frameWidth = fw;
     record.frameHeight = fh;
 
-    // 让照片分布在中层表面便于观赏
     const t = 0.22 + Math.random() * 0.52;
     const y = t * this.config.treeHeight - this.config.treeHeight / 2;
     const r = this.config.treeRadius * (1 - t) + 0.55;
@@ -381,17 +418,16 @@ export class TreeStage {
     } else {
       group.position.copy(record.posTree);
     }
-    this.particles.push(record);
+    this.photoParticles.push(record);
   }
 
   focusNextPhoto() {
-    const photos = this.particles.filter((p) => p.type === "PHOTO");
-    if (!photos.length) return false;
+    if (!this.photoParticles.length) return false;
     this.growing = false;
     this.growthProgress = 1;
-    this.focusIndex = (this.focusIndex + 1) % photos.length;
+    this.focusIndex = (this.focusIndex + 1) % this.photoParticles.length;
     this.mode = "FOCUS";
-    this.focusTarget = photos[this.focusIndex].mesh;
+    this.focusTarget = this.photoParticles[this.focusIndex].mesh;
     return true;
   }
 
@@ -401,10 +437,24 @@ export class TreeStage {
     this.growthProgress = 0;
     this.growing = true;
     this.heartLineOpacity = 0;
-    this.particles.forEach((p) => {
+
+    for (const p of this.instancedParticles) {
+      p.position.set(p.posTree.x * 0.3, -10, p.posTree.z * 0.3);
+      p.scale = 0.01;
+      this._dummy.position.copy(p.position);
+      this._dummy.rotation.copy(p.rotation);
+      this._dummy.scale.setScalar(0.01);
+      this._dummy.updateMatrix();
+      p.instancedMesh.setMatrixAt(p.instanceId, this._dummy.matrix);
+    }
+    for (const inst of this.instancedMeshes) {
+      inst.instanceMatrix.needsUpdate = true;
+    }
+
+    for (const p of this.photoParticles) {
       p.mesh.position.set(p.posTree.x * 0.3, -10, p.posTree.z * 0.3);
       p.mesh.scale.setScalar(0.01);
-    });
+    }
     if (this.treeStar) {
       this.treeStar.scale.setScalar(0.01);
       this.treeStar.visible = true;
@@ -446,7 +496,6 @@ export class TreeStage {
     this.mainGroup.rotation.y = rotation.y;
     this.mainGroup.rotation.x = rotation.x;
     if (this.mode === "STARS") {
-      // 无手势/手指操作时，让爱心星座缓慢回到正面朝向用户
       if (autoRotateSpeed !== 0) {
         rotation.y += (0 - rotation.y) * Math.min(1, dt * 1.8);
         rotation.x += (0 - rotation.x) * Math.min(1, dt * 1.8);
@@ -456,54 +505,100 @@ export class TreeStage {
     }
 
     this.mainGroup.updateMatrixWorld(true);
-    const invMain = new THREE.Matrix4().copy(this.mainGroup.matrixWorld).invert();
+    this._invMain.copy(this.mainGroup.matrixWorld).invert();
     const focusDist = 18;
-    const desiredFocusWorld = new THREE.Vector3(0, 1.5, camera.position.z - focusDist);
+    this._desiredFocusWorld.set(0, 1.5, camera.position.z - focusDist);
 
-    for (const p of this.particles) {
-      let target;
+    const growLerp = Math.min(1, 7.2 * dt);
+    const stdLerp = Math.min(1, 4.2 * dt);
+    const scaleLerp = Math.min(1, 5 * dt);
+    const rotLerp = Math.min(1, 2 * dt);
+
+    // 1) 更新 1080 个 InstancedMesh 粒子（零堆分配）
+    for (let i = 0; i < this.instancedParticles.length; i++) {
+      const p = this.instancedParticles[i];
       if (this.growing) {
         const yTarget = THREE.MathUtils.lerp(-10, p.posTree.y, growEase);
         const xzScale = 0.2 + 0.8 * growEase;
-        target = new THREE.Vector3(p.posTree.x * xzScale, yTarget, p.posTree.z * xzScale);
-      } else if (this.mode === "STARS") {
-        target = p.posStars;
-      } else if (this.mode === "FOCUS") {
-        if (p.mesh === this.focusTarget) {
-          target = desiredFocusWorld.clone().applyMatrix4(invMain);
-        } else {
-          target = p.posStars;
-        }
+        this._tmpTarget.set(p.posTree.x * xzScale, yTarget, p.posTree.z * xzScale);
+      } else if (this.mode === "STARS" || this.mode === "FOCUS") {
+        this._tmpTarget.copy(p.posStars);
       } else {
-        target = p.posTree;
+        this._tmpTarget.copy(p.posTree);
       }
 
-      const speed = this.growing ? 7.2 : p.mesh === this.focusTarget ? 11.0 : 4.2;
-      p.mesh.position.lerp(target, Math.min(1, speed * dt));
+      p.position.lerp(this._tmpTarget, this.growing ? growLerp : stdLerp);
 
       if (this.mode === "STARS") {
-        p.mesh.rotation.x += p.spin.x * dt;
-        p.mesh.rotation.y += p.spin.y * dt;
-      } else if (this.mode === "FOCUS" && p.mesh === this.focusTarget) {
-        p.mesh.lookAt(camera.position);
+        p.rotation.x += p.spin.x * dt;
+        p.rotation.y += p.spin.y * dt;
       } else {
-        p.mesh.rotation.x = THREE.MathUtils.lerp(p.mesh.rotation.x, 0, dt * 2);
-        p.mesh.rotation.z = THREE.MathUtils.lerp(p.mesh.rotation.z, 0, dt * 2);
-        p.mesh.rotation.y += 0.45 * dt;
+        p.rotation.x = THREE.MathUtils.lerp(p.rotation.x, 0, rotLerp);
+        p.rotation.z = THREE.MathUtils.lerp(p.rotation.z, 0, rotLerp);
+        p.rotation.y += 0.45 * dt;
       }
 
       let s = p.baseScale;
       if (this.growing) {
         s = p.baseScale * growEase;
       } else if (p.isDust) {
-        s = p.baseScale * (0.7 + 0.5 * Math.sin(this.elapsed * 3.5 + p.mesh.id));
+        s = p.baseScale * (0.7 + 0.5 * Math.sin(this.elapsed * 3.5 + p.phaseSeed));
         if (this.mode === "TREE") s *= 0.65;
       } else if (p.isHeartStar && this.mode === "STARS") {
-        s = p.baseScale * (1.25 + 0.25 * Math.sin(this.elapsed * 4 + p.mesh.id));
-      } else if (this.mode === "STARS" && p.type === "PHOTO") {
+        s = p.baseScale * (1.25 + 0.25 * Math.sin(this.elapsed * 4 + p.phaseSeed));
+      } else if (this.mode === "FOCUS") {
+        s = p.baseScale * 0.7;
+      }
+      p.scale += (s - p.scale) * scaleLerp;
+
+      this._dummy.position.copy(p.position);
+      this._dummy.rotation.copy(p.rotation);
+      this._dummy.scale.setScalar(p.scale);
+      this._dummy.updateMatrix();
+      p.instancedMesh.setMatrixAt(p.instanceId, this._dummy.matrix);
+    }
+
+    for (let i = 0; i < this.instancedMeshes.length; i++) {
+      this.instancedMeshes[i].instanceMatrix.needsUpdate = true;
+    }
+
+    // 2) 更新照片相框粒子
+    for (let i = 0; i < this.photoParticles.length; i++) {
+      const p = this.photoParticles[i];
+      const isFocused = this.mode === "FOCUS" && p.mesh === this.focusTarget;
+      if (this.growing) {
+        const yTarget = THREE.MathUtils.lerp(-10, p.posTree.y, growEase);
+        const xzScale = 0.2 + 0.8 * growEase;
+        this._tmpTarget.set(p.posTree.x * xzScale, yTarget, p.posTree.z * xzScale);
+      } else if (isFocused) {
+        this._tmpTarget.copy(this._desiredFocusWorld).applyMatrix4(this._invMain);
+      } else if (this.mode === "STARS" || this.mode === "FOCUS") {
+        this._tmpTarget.copy(p.posStars);
+      } else {
+        this._tmpTarget.copy(p.posTree);
+      }
+
+      const speed = this.growing ? 7.2 : isFocused ? 11.0 : 4.2;
+      p.mesh.position.lerp(this._tmpTarget, Math.min(1, speed * dt));
+
+      if (this.mode === "STARS") {
+        p.mesh.rotation.x += p.spin.x * dt;
+        p.mesh.rotation.y += p.spin.y * dt;
+      } else if (isFocused) {
+        p.mesh.lookAt(camera.position);
+      } else {
+        p.mesh.rotation.x = THREE.MathUtils.lerp(p.mesh.rotation.x, 0, rotLerp);
+        p.mesh.rotation.z = THREE.MathUtils.lerp(p.mesh.rotation.z, 0, rotLerp);
+        p.mesh.rotation.y += 0.45 * dt;
+      }
+
+      let s = p.baseScale;
+      if (this.growing) {
+        s = p.baseScale * growEase;
+      } else if (this.mode === "STARS") {
         s = p.baseScale * 1.9;
       } else if (this.mode === "FOCUS") {
-        if (p.mesh === this.focusTarget) {
+        if (isFocused) {
           const visH = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * focusDist;
           const visW = visH * camera.aspect;
           const maxScaleW = (visW * 0.78) / (p.frameWidth || 1.54);
@@ -513,16 +608,17 @@ export class TreeStage {
           s = p.baseScale * 0.7;
         }
       }
-      p.mesh.scale.lerp(new THREE.Vector3(s, s, s), Math.min(1, 5 * dt));
+      this._tmpScale.set(s, s, s);
+      p.mesh.scale.lerp(this._tmpScale, scaleLerp);
     }
 
     if (this.treeStar) {
       const starTargetScale = this.mode === "STARS" ? 0.01 : growEase;
-      this.treeStar.scale.lerp(new THREE.Vector3(starTargetScale, starTargetScale, starTargetScale), Math.min(1, 4 * dt));
+      this._tmpScale.set(starTargetScale, starTargetScale, starTargetScale);
+      this.treeStar.scale.lerp(this._tmpScale, Math.min(1, 4 * dt));
       this.treeStar.rotation.y += dt * 1.1;
     }
 
-    // 爱心星座连线淡入淡出
     if (this.heartLines) {
       const lineTarget = this.mode === "STARS" ? 0.62 : 0;
       this.heartLineOpacity += (lineTarget - this.heartLineOpacity) * Math.min(1, dt * 2.2);
@@ -530,7 +626,6 @@ export class TreeStage {
       this.heartLines.visible = this.heartLineOpacity > 0.01;
     }
 
-    // 雪花飘落
     const posArr = this.snowPoints.geometry.attributes.position.array;
     for (let i = 0; i < posArr.length; i += 3) {
       posArr[i + 1] -= dt * (1.1 + ((i % 7) * 0.2));

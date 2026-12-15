@@ -85,9 +85,12 @@ export async function savePhoto(dataUrl, name = "photo") {
       tx.objectStore(STORE_NAME).put(item);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error("Photo storage transaction aborted"));
     });
+    item.persisted = true;
   } catch {
-    memoryFallback.push(item);
+    // 不把照片伪装成已保存：刷新页面后内存备份会丢失。
+    item.persisted = false;
   }
   return item;
 }
@@ -101,6 +104,7 @@ export async function deletePhoto(id) {
       tx.objectStore(STORE_NAME).delete(id);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error("Photo deletion aborted"));
     });
   } catch {
     // Fallback already updated
@@ -116,6 +120,7 @@ export async function clearSavedPhotos() {
       tx.objectStore(STORE_NAME).clear();
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error("Photo clear aborted"));
     });
   } catch {
     // Fallback already cleared

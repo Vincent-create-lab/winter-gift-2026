@@ -10,12 +10,17 @@ export const GIFT_CONFIG = {
   year: "2026",
 
   // 围巾相关配置
+  // 内置冬日配色预设："camel"（暖驼格纹） | "burgundy"（圣诞酒红） | "oatmeal"（静奢燕麦）
+  scarfStyle: "camel",
   scarfMonogram: "Forever · 2026",
   scarfQuote: "想把整个冬天的温暖，都绕在你身边",
-  // 若有真实围巾照片，请放到 assets/scarf.jpg 并改为 "./assets/scarf.jpg"；留空则使用精致酒红奶白格纹羊绒质感纹理
+  // 若有真实围巾照片，请放到 assets/scarf.jpg 并改为 "./assets/scarf.jpg"；留空则使用精致羊绒格纹纹理
   scarfTexture: "",
 
-  // 背景音乐（留空则使用内置八音盒旋律；可放入 assets/bgm.mp3 并改为 "./assets/bgm.mp3"）
+  // 双段背景音乐（留空则使用内置立体声八音盒：前期《We Wish You a Merry Christmas》，拆开礼盒后无缝切换《生日快乐歌》）
+  christmasBgmUrl: "",
+  birthdayBgmUrl: "",
+  // 向下兼容旧版单曲配置（若设置且未单独指定双曲，则全流程使用该曲）
   bgmUrl: "",
 
   // 圣诞树上挂载的合照（把照片放入 assets/photos/ 后按如下格式填写，留空则显示默认纪念卡片）

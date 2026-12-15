@@ -1,7 +1,11 @@
-// 懒加载 MediaPipe Vision，按域名自动选择高速 CDN（GitHub Pages）或本地离线包（localhost / 自建服务器）
+// MediaPipe Vision：本地/高速 CDN 智能双源竞速预热 + One-Euro 自适应滤波 + 3D 骨骼夹角手势识别
 
-const isGithubPages =
-  typeof window !== "undefined" && window.location.hostname.endsWith(".github.io");
+const host = typeof window !== "undefined" ? window.location.hostname : "";
+const isLocalHost =
+  !host ||
+  host === "localhost" ||
+  host === "127.0.0.1" ||
+  /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
 
 const isIOS =
   typeof navigator !== "undefined" &&
@@ -19,15 +23,96 @@ function withTimeout(promise, ms, label) {
   ]);
 }
 
-function isFingerCurled(lm, tipIdx, pipIdx, mcpIdx) {
-  const tip = lm[tipIdx];
-  const pip = lm[pipIdx];
-  const mcp = lm[mcpIdx];
-  const wrist = lm[0];
-  const tipToWrist = Math.hypot(tip.x - wrist.x, tip.y - wrist.y, tip.z - wrist.z);
-  const mcpToWrist = Math.hypot(mcp.x - wrist.x, mcp.y - wrist.y, mcp.z - wrist.z);
-  const tipBelowPip = tip.y > pip.y + 0.02;
-  return tipToWrist < mcpToWrist * 0.85 || tipBelowPip;
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function dist3D(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
+}
+
+function jointAngleDeg(a, b, c) {
+  const bax = a.x - b.x;
+  const bay = a.y - b.y;
+  const baz = (a.z || 0) - (b.z || 0);
+  const bcx = c.x - b.x;
+  const bcy = c.y - b.y;
+  const bcz = (c.z || 0) - (b.z || 0);
+  const mag1 = Math.hypot(bax, bay, baz);
+  const mag2 = Math.hypot(bcx, bcy, bcz);
+  if (mag1 < 1e-6 || mag2 < 1e-6) return 180;
+  const cos = clamp((bax * bcx + bay * bcy + baz * bcz) / (mag1 * mag2), -1, 1);
+  return (Math.acos(cos) * 180) / Math.PI;
+}
+
+class OneEuroFilter {
+  constructor(minCutoff = 1.6, beta = 0.05, dCutoff = 1.0) {
+    this.minCutoff = minCutoff;
+    this.beta = beta;
+    this.dCutoff = dCutoff;
+    this.xPrev = null;
+    this.dxPrev = 0;
+    this.tPrev = null;
+  }
+
+  _alpha(cutoff, dt) {
+    const tau = 1 / (2 * Math.PI * cutoff);
+    return 1 / (1 + tau / Math.max(1e-4, dt));
+  }
+
+  reset() {
+    this.xPrev = null;
+    this.dxPrev = 0;
+    this.tPrev = null;
+  }
+
+  filter(x, tMs) {
+    const t = tMs / 1000;
+    if (this.xPrev === null || this.tPrev === null) {
+      this.xPrev = x;
+      this.dxPrev = 0;
+      this.tPrev = t;
+      return x;
+    }
+    const dt = Math.max(0.008, Math.min(0.2, t - this.tPrev));
+    this.tPrev = t;
+
+    const dx = (x - this.xPrev) / dt;
+    const aD = this._alpha(this.dCutoff, dt);
+    const dxHat = aD * dx + (1 - aD) * this.dxPrev;
+    this.dxPrev = dxHat;
+
+    const cutoff = this.minCutoff + this.beta * Math.abs(dxHat);
+    const a = this._alpha(cutoff, dt);
+    const xHat = a * x + (1 - a) * this.xPrev;
+    this.xPrev = xHat;
+    return xHat;
+  }
+}
+
+async function fetchBufferWithRace(urls, timeoutMs = 45000) {
+  if (urls.length === 1) {
+    const resp = await withTimeout(fetch(urls[0]), timeoutMs, urls[0]);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    return new Uint8Array(await resp.arrayBuffer());
+  }
+
+  const controllers = urls.map(() => new AbortController());
+  const tasks = urls.map(async (url, idx) => {
+    const resp = await withTimeout(
+      fetch(url, { signal: controllers[idx].signal }),
+      timeoutMs,
+      url
+    );
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = new Uint8Array(await resp.arrayBuffer());
+    controllers.forEach((ctrl, j) => {
+      if (j !== idx) ctrl.abort();
+    });
+    return data;
+  });
+
+  return Promise.any(tasks);
 }
 
 export class MediaVision {
@@ -35,26 +120,59 @@ export class MediaVision {
     this.video = videoEl;
     this.stream = null;
     this.micPermissionGranted = false;
-    this.facingMode = "user"; // iPad / 手机优先前置摄像头
+    this.facingMode = "user";
     this.mpModule = null;
+    this.mpPromise = null;
     this.vision = null;
+    this.visionPromise = null;
     this.handLandmarker = null;
     this.faceLandmarker = null;
-    this.lastVideoTime = -1;
-    this.prevPalm = null;
-    this.prevDeltaX = 0;
-    this.waveAccumulator = 0;
-    this.lastWaveTime = 0;
-    this.smoothedNeck = null;
+    this.modelBuffers = { hand: null, face: null };
+    this.modelPromises = { hand: null, face: null };
 
+    this.lastVideoTime = -1;
+    this.lastMpTimestamp = 0;
     this.lastHandTick = 0;
     this.lastFaceTick = 0;
+
+    // One-Euro 平滑滤波器
+    this.palmFilterX = new OneEuroFilter(1.7, 0.06);
+    this.palmFilterY = new OneEuroFilter(1.7, 0.06);
+    this.prevFilteredPalm = null;
+
+    this.neckFilters = {
+      neckX: new OneEuroFilter(1.8, 0.05),
+      neckY: new OneEuroFilter(1.8, 0.05),
+      faceWidth: new OneEuroFilter(1.5, 0.03),
+      faceHeight: new OneEuroFilter(1.5, 0.03),
+      roll: new OneEuroFilter(2.0, 0.04),
+      yaw: new OneEuroFilter(2.0, 0.04),
+      pitch: new OneEuroFilter(1.8, 0.03)
+    };
+
+    // 挥手往返折返检测状态（与单向旋转彻底解耦）
+    this.waveStrokeDir = 0;
+    this.waveAnchorX = null;
+    this.waveReversals = [];
+    this.lastWaveTime = 0;
+
+    // 静态手势 0.35s 蓄力确认状态（FIST / OK）
+    this.holdCandidate = "NONE";
+    this.holdStartAt = 0;
+    this.holdMissFrames = 0;
+    this.holdFired = false;
+
     this.cachedHandResult = {
       handCount: 0,
       gesture: "NONE",
+      confirmedGesture: "NONE",
+      candidateGesture: "NONE",
+      holdProgress: 0,
       primaryPalm: null,
+      screenPoint: null,
       palmDelta: { x: 0, y: 0 },
-      twoHandsDistance: null
+      twoHandsDistance: null,
+      landmarks2D: null
     };
     this.cachedFaceResult = { detected: false };
   }
@@ -94,7 +212,6 @@ export class MediaVision {
         });
         if (requestAudio) {
           this.micPermissionGranted = true;
-          // 立即释放音频轨，防止 iOS Safari 音量切入通话听筒模式，同时保留麦克风授权
           stream.getAudioTracks().forEach((t) => {
             t.stop();
             stream.removeTrack(t);
@@ -123,11 +240,12 @@ export class MediaVision {
       }
       return { ok: true };
     } catch (err) {
-      if (!retried) {
+      const permissionDenied = err?.name === "NotAllowedError" || err?.name === "SecurityError";
+      if (!retried && !permissionDenied) {
         this.facingMode = this.facingMode === "user" ? "environment" : "user";
         return await this.initCamera(true, false);
       }
-      return { ok: false, reason: err?.name || "denied" };
+      return { ok: false, reason: permissionDenied ? "denied" : err?.name || "unavailable" };
     }
   }
 
@@ -138,63 +256,106 @@ export class MediaVision {
 
   async _loadMediaPipeModule() {
     if (this.mpModule) return this.mpModule;
-    if (isGithubPages) {
-      try {
-        this.mpModule = await withTimeout(
-          import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/vision_bundle.mjs"),
-          18000,
-          "MediaPipe CDN bundle"
-        );
-        return this.mpModule;
-      } catch {
-        // 回退到仓库本地 vendor 包
+    if (this.mpPromise) return this.mpPromise;
+
+    this.mpPromise = (async () => {
+      if (!isLocalHost) {
+        try {
+          this.mpModule = await Promise.any([
+            withTimeout(import("../vendor/mediapipe/vision_bundle.mjs"), 25000, "local mp"),
+            withTimeout(
+              import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/vision_bundle.mjs"),
+              18000,
+              "cdn mp"
+            )
+          ]);
+          return this.mpModule;
+        } catch {
+          // 回退到显式本地导入
+        }
       }
-    }
-    this.mpModule = await withTimeout(
-      import("../vendor/mediapipe/vision_bundle.mjs"),
-      30000,
-      "MediaPipe local bundle"
-    );
-    return this.mpModule;
+      this.mpModule = await withTimeout(
+        import("../vendor/mediapipe/vision_bundle.mjs"),
+        30000,
+        "MediaPipe local bundle"
+      );
+      return this.mpModule;
+    })();
+
+    return this.mpPromise;
   }
 
   async _ensureVision() {
     if (this.vision) return this.vision;
-    const { FilesetResolver } = await this._loadMediaPipeModule();
-    if (isGithubPages) {
-      try {
-        this.vision = await withTimeout(
-          FilesetResolver.forVisionTasks(
-            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
-          ),
-          60000,
-          "MediaPipe CDN WASM"
-        );
-        return this.vision;
-      } catch {
-        // 回退到本地 wasm
+    if (this.visionPromise) return this.visionPromise;
+
+    this.visionPromise = (async () => {
+      const { FilesetResolver } = await this._loadMediaPipeModule();
+      if (!isLocalHost) {
+        try {
+          this.vision = await Promise.any([
+            withTimeout(
+              FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm"),
+              45000,
+              "local wasm"
+            ),
+            withTimeout(
+              FilesetResolver.forVisionTasks(
+                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
+              ),
+              30000,
+              "cdn wasm"
+            )
+          ]);
+          return this.vision;
+        } catch {
+          // 回退到本地 wasm
+        }
       }
-    }
-    this.vision = await withTimeout(
-      FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm"),
-      60000,
-      "MediaPipe local WASM"
-    );
-    return this.vision;
+      this.vision = await withTimeout(
+        FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm"),
+        60000,
+        "MediaPipe local WASM"
+      );
+      return this.vision;
+    })();
+
+    return this.visionPromise;
   }
 
-  async _createLandmarkerWithFallback(LandmarkerClass, optionsBase, modelFile) {
-    const vision = await this._ensureVision();
-    const candidates = isGithubPages
-      ? [
-          `https://cdn.jsdelivr.net/gh/Vincent-create-lab/winter-gift-2026@main/vendor/mediapipe/models/${modelFile}`,
-          `./vendor/mediapipe/models/${modelFile}`
-        ]
-      : [`./vendor/mediapipe/models/${modelFile}`];
+  async _prefetchModelBuffer(kind, modelFile) {
+    if (this.modelBuffers[kind]) return this.modelBuffers[kind];
+    if (this.modelPromises[kind]) return this.modelPromises[kind];
 
+    const cdnUrl =
+      kind === "hand"
+        ? "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+        : "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+    const localUrl = `./vendor/mediapipe/models/${modelFile}`;
+    const urls = isLocalHost ? [localUrl] : [localUrl, cdnUrl];
+
+    this.modelPromises[kind] = fetchBufferWithRace(urls, 45000)
+      .then((buf) => {
+        this.modelBuffers[kind] = buf;
+        return buf;
+      })
+      .catch(() => null);
+
+    return this.modelPromises[kind];
+  }
+
+  // 在雪橇幕后台静默预取手势 WASM 与模型，不申请摄像头权限
+  preloadHandAssets() {
+    this._ensureVision().catch(() => {});
+    this._prefetchModelBuffer("hand", "hand_landmarker.task").catch(() => {});
+  }
+
+  async _createLandmarkerWithFallback(LandmarkerClass, optionsBase, kind, modelFile) {
+    const vision = await this._ensureVision();
+    const cachedBuf = await this._prefetchModelBuffer(kind, modelFile);
     const delegates = isIOS ? ["CPU"] : ["GPU", "CPU"];
 
-    for (const modelAssetPath of candidates) {
+    if (cachedBuf) {
       for (const delegate of delegates) {
         try {
           const timeoutMs = delegate === "GPU" ? 8000 : 60000;
@@ -202,16 +363,36 @@ export class MediaVision {
             LandmarkerClass.createFromOptions(vision, {
               ...optionsBase,
               baseOptions: {
-                modelAssetPath,
+                modelAssetBuffer: cachedBuf.slice(0),
                 delegate
               }
             }),
             timeoutMs,
-            `${modelFile} (${delegate})`
+            `${modelFile} buffer (${delegate})`
           );
         } catch {
-          // 尝试下一个 delegate 或模型路径
+          // 尝试下一个 delegate
         }
+      }
+    }
+
+    const fallbackPath = `./vendor/mediapipe/models/${modelFile}`;
+    for (const delegate of delegates) {
+      try {
+        const timeoutMs = delegate === "GPU" ? 8000 : 60000;
+        return await withTimeout(
+          LandmarkerClass.createFromOptions(vision, {
+            ...optionsBase,
+            baseOptions: {
+              modelAssetPath: fallbackPath,
+              delegate
+            }
+          }),
+          timeoutMs,
+          `${modelFile} path (${delegate})`
+        );
+      } catch {
+        // 尝试下一个 delegate
       }
     }
     return null;
@@ -224,6 +405,7 @@ export class MediaVision {
       this.handLandmarker = await this._createLandmarkerWithFallback(
         HandLandmarker,
         { runningMode: "VIDEO", numHands: 2 },
+        "hand",
         "hand_landmarker.task"
       );
       return Boolean(this.handLandmarker);
@@ -239,6 +421,7 @@ export class MediaVision {
       this.faceLandmarker = await this._createLandmarkerWithFallback(
         FaceLandmarker,
         { runningMode: "VIDEO", numFaces: 1 },
+        "face",
         "face_landmarker.task"
       );
       return Boolean(this.faceLandmarker);
@@ -251,93 +434,189 @@ export class MediaVision {
     return Boolean(this.stream && this.video && this.video.readyState >= 2 && this.video.videoWidth > 0);
   }
 
+  _nextMpTimestamp(now) {
+    const ts = Math.max(Math.floor(now), this.lastMpTimestamp + 1);
+    this.lastMpTimestamp = ts;
+    return ts;
+  }
+
+  _resetHandMotion() {
+    this.palmFilterX.reset();
+    this.palmFilterY.reset();
+    this.prevFilteredPalm = null;
+    this.waveStrokeDir = 0;
+    this.waveAnchorX = null;
+    this.waveReversals = [];
+    this.holdCandidate = "NONE";
+    this.holdStartAt = 0;
+    this.holdMissFrames = 0;
+    this.holdFired = false;
+  }
+
   detectHands(now) {
     if (!this.handLandmarker || !this.isVideoReady()) {
       return {
         handCount: 0,
         gesture: "NONE",
+        confirmedGesture: "NONE",
+        candidateGesture: "NONE",
+        holdProgress: 0,
         primaryPalm: null,
+        screenPoint: null,
         palmDelta: { x: 0, y: 0 },
-        twoHandsDistance: null
+        twoHandsDistance: null,
+        landmarks2D: null
       };
     }
     if (isIOS && now - this.lastHandTick < 30) {
-      return { ...this.cachedHandResult, palmDelta: { x: 0, y: 0 } };
+      return { ...this.cachedHandResult, palmDelta: { x: 0, y: 0 }, confirmedGesture: "NONE" };
     }
     this.lastHandTick = now;
 
-    const res = this.handLandmarker.detectForVideo(this.video, now);
+    const ts = this._nextMpTimestamp(now);
+    const res = this.handLandmarker.detectForVideo(this.video, ts);
     const hands = res?.landmarks || [];
     if (!hands.length) {
-      this.prevPalm = null;
-      this.prevDeltaX = 0;
-      this.waveAccumulator *= 0.8;
+      this._resetHandMotion();
       this.cachedHandResult = {
         handCount: 0,
         gesture: "NONE",
+        confirmedGesture: "NONE",
+        candidateGesture: "NONE",
+        holdProgress: 0,
         primaryPalm: null,
+        screenPoint: null,
         palmDelta: { x: 0, y: 0 },
-        twoHandsDistance: null
+        twoHandsDistance: null,
+        landmarks2D: null
       };
       return this.cachedHandResult;
     }
 
     const lm = hands[0];
     const isMirrored = this.facingMode === "user";
-    const palmX = ((isMirrored ? 1 - lm[9].x : lm[9].x) - 0.5) * 2;
-    const palmY = (lm[9].y - 0.5) * 2;
+    const palmScale = Math.max(0.05, dist3D(lm[0], lm[9]));
+
+    // 1. One-Euro 平滑手掌中心坐标
+    const rawNormX = isMirrored ? 1 - lm[9].x : lm[9].x;
+    const rawNormY = lm[9].y;
+    const smoothNormX = clamp(this.palmFilterX.filter(rawNormX, now), 0, 1);
+    const smoothNormY = clamp(this.palmFilterY.filter(rawNormY, now), 0, 1);
+
+    const palmX = (smoothNormX - 0.5) * 2;
+    const palmY = (smoothNormY - 0.5) * 2;
     const primaryPalm = { x: palmX, y: palmY };
-
-    const indexCurled = isFingerCurled(lm, 8, 6, 5);
-    const middleCurled = isFingerCurled(lm, 12, 10, 9);
-    const ringCurled = isFingerCurled(lm, 16, 14, 13);
-    const pinkyCurled = isFingerCurled(lm, 20, 18, 17);
-    const curledCount = [indexCurled, middleCurled, ringCurled, pinkyCurled].filter(Boolean).length;
-
-    const pinchDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y, lm[4].z - lm[8].z);
-    const isOk = pinchDist < 0.08 && !middleCurled && !ringCurled && !pinkyCurled;
+    const screenPoint = { x: smoothNormX, y: smoothNormY };
 
     let palmDeltaX = 0;
     let palmDeltaY = 0;
-    let movement = 0;
-    if (this.prevPalm) {
-      palmDeltaX = palmX - this.prevPalm.x;
-      palmDeltaY = palmY - this.prevPalm.y;
-      movement = Math.hypot(palmDeltaX, palmDeltaY);
-      // 过滤极小抖动，保留跟手滑动
-      if (Math.abs(palmDeltaX) < 0.004) palmDeltaX = 0;
-      if (Math.abs(palmDeltaY) < 0.004) palmDeltaY = 0;
+    if (this.prevFilteredPalm) {
+      palmDeltaX = palmX - this.prevFilteredPalm.x;
+      palmDeltaY = palmY - this.prevFilteredPalm.y;
+      if (Math.abs(palmDeltaX) < 0.0025) palmDeltaX = 0;
+      if (Math.abs(palmDeltaY) < 0.0025) palmDeltaY = 0;
     }
-    this.prevPalm = primaryPalm;
+    this.prevFilteredPalm = primaryPalm;
 
-    const reversedQuickly =
-      this.prevDeltaX * palmDeltaX < -0.0024 && Math.abs(palmDeltaX) > 0.045;
-    if (Math.abs(palmDeltaX) > 0.01) {
-      this.prevDeltaX = palmDeltaX;
-    }
+    // 2. 3D 骨骼向量夹角 + 手掌尺度归一化判定各指伸展/弯曲
+    const fingerState = (mcp, pip, dip, tip) => {
+      const a1 = jointAngleDeg(lm[mcp], lm[pip], lm[dip]);
+      const a2 = jointAngleDeg(lm[pip], lm[dip], lm[tip]);
+      const tipDist = dist3D(lm[0], lm[tip]);
+      const pipDist = dist3D(lm[0], lm[pip]);
+      const mcpDist = dist3D(lm[0], lm[mcp]);
+      const extended = a1 > 140 && a2 > 140 && tipDist > pipDist * 1.03;
+      const curled = a1 < 122 || tipDist < mcpDist * 1.15;
+      return { extended, curled };
+    };
 
-    if (curledCount <= 1 && !isOk) {
-      this.waveAccumulator = this.waveAccumulator * 0.72 + movement;
+    const idxF = fingerState(5, 6, 7, 8);
+    const midF = fingerState(9, 10, 11, 12);
+    const rngF = fingerState(13, 14, 15, 16);
+    const pnkF = fingerState(17, 18, 19, 20);
+
+    const extendedCount = [idxF.extended, midF.extended, rngF.extended, pnkF.extended].filter(Boolean).length;
+    const curledCount = [idxF.curled, midF.curled, rngF.curled, pnkF.curled].filter(Boolean).length;
+
+    const pinchRatio = dist3D(lm[4], lm[8]) / palmScale;
+    const thumbToMiddleRatio = dist3D(lm[4], lm[12]) / palmScale;
+    const isOk =
+      pinchRatio < 0.36 &&
+      thumbToMiddleRatio > 0.44 &&
+      midF.extended &&
+      rngF.extended &&
+      pnkF.extended;
+
+    const isFist = !isOk && curledCount >= 3 && !idxF.extended && !midF.extended;
+    const isOpenPalm = !isOk && !isFist && extendedCount >= 3;
+
+    // 3. 往返挥手判定（900ms 内发生 >= 2 次反向快速摆动才触发，与单向旋转彻底解耦）
+    let triggeredWave = false;
+    if (isOpenPalm) {
+      if (this.waveAnchorX === null) {
+        this.waveAnchorX = palmX;
+      } else {
+        const diff = palmX - this.waveAnchorX;
+        const threshold = 0.11; // 归一化坐标 [-1, 1] 中约 5.5% 屏幕宽度
+        if (Math.abs(diff) >= threshold) {
+          const dir = diff > 0 ? 1 : -1;
+          if (this.waveStrokeDir !== 0 && dir !== this.waveStrokeDir) {
+            this.waveReversals.push(now);
+          }
+          this.waveStrokeDir = dir;
+          this.waveAnchorX = palmX;
+        }
+      }
+      this.waveReversals = this.waveReversals.filter((t) => now - t <= 900);
+      if (this.waveReversals.length >= 2 && now - this.lastWaveTime > 850) {
+        triggeredWave = true;
+        this.lastWaveTime = now;
+        this.waveReversals = [];
+        this.waveStrokeDir = 0;
+      }
     } else {
-      this.waveAccumulator *= 0.55;
+      this.waveAnchorX = null;
+      this.waveStrokeDir = 0;
+      this.waveReversals = [];
+    }
+
+    // 4. 静态姿态（FIST / OK）0.35s 蓄力稳定确认防误触
+    const rawStatic = isOk ? "OK" : isFist ? "FIST" : "NONE";
+    let confirmedGesture = "NONE";
+    let candidateGesture = "NONE";
+    let holdProgress = 0;
+
+    if (rawStatic !== "NONE") {
+      this.holdMissFrames = 0;
+      if (this.holdCandidate !== rawStatic) {
+        this.holdCandidate = rawStatic;
+        this.holdStartAt = now;
+        this.holdFired = false;
+      }
+      const heldMs = now - this.holdStartAt;
+      holdProgress = clamp(heldMs / 350, 0, 1);
+      candidateGesture = this.holdCandidate;
+      if (holdProgress >= 1 && !this.holdFired) {
+        confirmedGesture = this.holdCandidate;
+        this.holdFired = true;
+      }
+    } else if (this.holdCandidate !== "NONE" && this.holdMissFrames < 1) {
+      // 允许 1 帧轻微抖动容错
+      this.holdMissFrames++;
+      candidateGesture = this.holdCandidate;
+      holdProgress = clamp((now - this.holdStartAt) / 350, 0, 1);
+    } else {
+      this.holdCandidate = "NONE";
+      this.holdStartAt = 0;
+      this.holdMissFrames = 0;
+      this.holdFired = false;
     }
 
     let gesture = "NONE";
-    if (isOk) {
-      gesture = "OK";
-    } else if (curledCount >= 3) {
-      gesture = "FIST";
-    } else if (
-      curledCount <= 1 &&
-      now - this.lastWaveTime > 750 &&
-      (reversedQuickly || (this.waveAccumulator > 0.25 && Math.abs(palmDeltaX) > 0.06))
-    ) {
-      this.lastWaveTime = now;
-      this.waveAccumulator = 0;
-      gesture = "WAVE";
-    } else if (curledCount <= 1) {
-      gesture = "PALM";
-    }
+    if (isOk) gesture = "OK";
+    else if (isFist) gesture = "FIST";
+    else if (triggeredWave) gesture = "WAVE";
+    else if (isOpenPalm) gesture = "PALM";
 
     let twoHandsDistance = null;
     if (hands.length >= 2) {
@@ -346,12 +625,22 @@ export class MediaVision {
       twoHandsDistance = Math.hypot(p0.x - p1.x, p0.y - p1.y);
     }
 
+    const landmarks2D = lm.map((pt) => ({
+      x: isMirrored ? 1 - pt.x : pt.x,
+      y: pt.y
+    }));
+
     this.cachedHandResult = {
       handCount: hands.length,
       gesture,
+      confirmedGesture,
+      candidateGesture,
+      holdProgress,
       primaryPalm,
+      screenPoint,
       palmDelta: { x: palmDeltaX, y: palmDeltaY },
-      twoHandsDistance
+      twoHandsDistance,
+      landmarks2D
     };
     return this.cachedHandResult;
   }
@@ -365,7 +654,8 @@ export class MediaVision {
     }
     this.lastFaceTick = now;
 
-    const res = this.faceLandmarker.detectForVideo(this.video, now);
+    const ts = this._nextMpTimestamp(now);
+    const res = this.faceLandmarker.detectForVideo(this.video, ts);
     const face = res?.faceLandmarks?.[0];
     if (!face) {
       this.cachedFaceResult = { detected: false };
@@ -376,6 +666,7 @@ export class MediaVision {
     const forehead = face[10];
     const leftCheek = face[234];
     const rightCheek = face[454];
+    const nose = face[1];
 
     const faceHeight = Math.hypot(chin.x - forehead.x, chin.y - forehead.y);
     const faceWidth = Math.hypot(rightCheek.x - leftCheek.x, rightCheek.y - leftCheek.y);
@@ -386,28 +677,26 @@ export class MediaVision {
     const rawRoll =
       Math.atan2(rightCheek.y - leftCheek.y, rightCheek.x - leftCheek.x) * (isMirrored ? -1 : 1);
 
-    const next = {
-      neckX: rawNeckX,
-      neckY: rawNeckY,
-      faceWidth,
-      faceHeight,
-      roll: rawRoll
-    };
-
-    if (!this.smoothedNeck) {
-      this.smoothedNeck = { ...next };
-    } else {
-      const a = 0.28;
-      this.smoothedNeck.neckX += (next.neckX - this.smoothedNeck.neckX) * a;
-      this.smoothedNeck.neckY += (next.neckY - this.smoothedNeck.neckY) * a;
-      this.smoothedNeck.faceWidth += (next.faceWidth - this.smoothedNeck.faceWidth) * a;
-      this.smoothedNeck.faceHeight += (next.faceHeight - this.smoothedNeck.faceHeight) * a;
-      this.smoothedNeck.roll += (next.roll - this.smoothedNeck.roll) * a;
-    }
+    const cheekMidX = (leftCheek.x + rightCheek.x) * 0.5;
+    const cheekMidY = (leftCheek.y + rightCheek.y) * 0.5;
+    const rawYaw =
+      clamp(((nose.x - cheekMidX) / Math.max(0.05, faceWidth)) * 2.1, -0.65, 0.65) *
+      (isMirrored ? -1 : 1);
+    const rawPitch = clamp(
+      ((nose.y - cheekMidY) / Math.max(0.05, faceHeight)) * 1.6 - 0.08,
+      -0.45,
+      0.45
+    );
 
     this.cachedFaceResult = {
       detected: true,
-      ...this.smoothedNeck
+      neckX: this.neckFilters.neckX.filter(rawNeckX, now),
+      neckY: this.neckFilters.neckY.filter(rawNeckY, now),
+      faceWidth: this.neckFilters.faceWidth.filter(faceWidth, now),
+      faceHeight: this.neckFilters.faceHeight.filter(faceHeight, now),
+      roll: this.neckFilters.roll.filter(rawRoll, now),
+      yaw: this.neckFilters.yaw.filter(rawYaw, now),
+      pitch: this.neckFilters.pitch.filter(rawPitch, now)
     };
     return this.cachedFaceResult;
   }

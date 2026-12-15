@@ -623,6 +623,141 @@ button, a, label, .gold-btn, .icon-pill {
   white-space: pre;
 }
 
+/* 金色星芒跟手光标 + 蓄力确认环 */
+.hand-cursor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 48px;
+  height: 48px;
+  margin-left: -24px;
+  margin-top: -24px;
+  z-index: 18;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.2s ease;
+  will-change: transform, opacity;
+}
+
+.hand-cursor-ring {
+  position: absolute;
+  inset: 0;
+  width: 48px;
+  height: 48px;
+  transform: rotate(-90deg);
+}
+
+.hand-cursor-ring .ring-bg {
+  fill: rgba(12, 16, 32, 0.26);
+  stroke: rgba(240, 207, 133, 0.25);
+  stroke-width: 2;
+}
+
+.hand-cursor-ring .ring-fg {
+  fill: none;
+  stroke: #f5d88f;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-dasharray: 119.38;
+  stroke-dashoffset: 119.38;
+  transition: stroke-dashoffset 0.08s linear;
+}
+
+.hand-cursor-core {
+  position: relative;
+  font-size: 18px;
+  color: #fff6dc;
+  text-shadow: 0 0 12px rgba(240, 207, 133, 0.95), 0 0 24px rgba(240, 207, 133, 0.65);
+}
+
+.hand-cursor-label {
+  position: absolute;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(240, 207, 133, 0.42);
+  background: rgba(9, 12, 26, 0.78);
+  color: #fbeed2;
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: 0.4px;
+}
+
+.hand-cursor-label:empty {
+  display: none;
+}
+
+/* 可选右上角迷你手部骨骼校准小窗 */
+.hand-pip {
+  position: fixed;
+  top: 74px;
+  right: 16px;
+  z-index: 19;
+  width: 164px;
+  border-radius: 14px;
+  border: 1px solid rgba(240, 207, 133, 0.42);
+  background: rgba(9, 12, 26, 0.76);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+  overflow: hidden;
+}
+
+.hand-pip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  font-family: var(--sans);
+  font-size: 11px;
+  color: var(--gold);
+  border-bottom: 1px solid rgba(240, 207, 133, 0.16);
+}
+
+.hand-pip-close {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--gold-soft);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+#hand-pip-canvas {
+  display: block;
+  width: 160px;
+  height: 120px;
+}
+
+/* 第 5 幕围巾配色胶囊 */
+.scarf-style-pill {
+  padding: 8px 14px !important;
+  font-size: 12px !important;
+  letter-spacing: 0.8px !important;
+}
+
+.scarf-style-pill.is-active {
+  border-color: rgba(245, 214, 146, 0.92);
+  background: linear-gradient(135deg, rgba(240, 207, 133, 0.34), rgba(186, 138, 62, 0.3));
+  box-shadow: 0 0 18px rgba(240, 207, 133, 0.25);
+}
+
+.swatch-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
 /* 竖屏优先与窄屏适配（iPhone / iPad 竖屏） */
 @media (orientation: portrait), (max-width: 760px) {
   #top-hud {
