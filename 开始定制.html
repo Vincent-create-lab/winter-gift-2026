@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>冬日礼物 · 定制工坊</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23060a14'/%3E%3Cpath d='M32 8l4 16 16 4-16 4-4 16-4-16-16-4 16-4z' fill='%23f0cf85'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./customizer/style.css">
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">✦</div>
+        <div class="brand-copy">
+          <h1>冬日礼物 · 定制工坊</h1>
+          <p>不用写代码，把这份礼物改成你们的故事</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span class="save-state" id="save-state">内容只保存在本机</span>
+        <button class="btn ghost small js-clear-draft" id="btn-clear-draft" type="button">清空草稿</button>
+        <button class="btn primary small" id="btn-export-top" type="button">导出礼物 ↓</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <div class="editor">
+        <nav class="steps" id="steps" aria-label="定制步骤">
+          <button class="step is-active" type="button" data-step="opening"><b>01</b><span>开场与称呼</span></button>
+          <button class="step" type="button" data-step="photos"><b>02</b><span>回忆照片</span></button>
+          <button class="step" type="button" data-step="gift"><b>03</b><span>AR 围巾礼物</span></button>
+          <button class="step" type="button" data-step="letter"><b>04</b><span>一封信</span></button>
+          <button class="step" type="button" data-step="music"><b>05</b><span>背景音乐</span></button>
+          <button class="step" type="button" data-step="export"><b>06</b><span>保存与发布</span></button>
+        </nav>
+
+        <div class="panels">
+          <!-- 01 开场 -->
+          <section class="panel" id="panel-opening" data-panel="opening">
+            <header class="panel-head">
+              <span class="panel-kicker">01 / 开场</span>
+              <h2>先写下你们的名字</h2>
+              <p>这些文字会出现在打开网页的第一屏、圣诞树顶栏和围巾纪念卡上。</p>
+            </header>
+
+            <div class="grid-2">
+              <label class="field">
+                <span class="field-label">收礼人称呼</span>
+                <input type="text" data-field="recipientName" maxlength="24" placeholder="例如：小满">
+                <small>第一屏的「To」后面会显示这个名字</small>
+              </label>
+              <label class="field">
+                <span class="field-label">送礼人落款</span>
+                <input type="text" data-field="senderName" maxlength="24" placeholder="例如：阿泽">
+                <small>信末落款和围巾卡片上的「From」</small>
+              </label>
+              <label class="field span-2">
+                <span class="field-label">开场引导语</span>
+                <input type="text" data-field="openingLine" maxlength="60" placeholder="有一份礼物正在路上…">
+                <small>第一屏按钮上方的一句话</small>
+              </label>
+              <label class="field span-2">
+                <span class="field-label">主题标题</span>
+                <input type="text" data-field="themeTitle" maxlength="48" placeholder="Happy Birthday &amp; Merry Christmas">
+                <small>浏览器标签、页面顶栏与围巾卡片标题</small>
+              </label>
+              <label class="field">
+                <span class="field-label">年份 / 纪念字样</span>
+                <input type="text" data-field="year" maxlength="12" placeholder="2026">
+                <small>显示在围巾纪念卡上</small>
+              </label>
+            </div>
+          </section>
+
+          <!-- 02 照片 -->
+          <section class="panel" id="panel-photos" data-panel="photos">
+            <header class="panel-head">
+              <span class="panel-kicker">02 / 回忆</span>
+              <h2>放上你们的照片</h2>
+              <p>照片会随机挂在圣诞树的不同高度，轻触或 OK 手势可放大查看。建议 4–9 张，横竖图都可以。</p>
+            </header>
+
+            <label class="dropzone" id="photo-drop" tabindex="0" role="button" aria-label="选择照片">
+              <input type="file" id="photo-input" accept="image/*" multiple hidden>
+              <span class="dz-icon" aria-hidden="true">🖼️</span>
+              <strong>点这里选照片，或把照片拖进来</strong>
+              <span class="dz-sub">支持 JPG / PNG / WebP · 自动压缩 · 最多 12 张</span>
+            </label>
+
+            <div class="upload-meta">
+              <span id="photo-count-label">还没有照片，将显示默认纪念卡片</span>
+              <span id="photo-size-label"></span>
+            </div>
+
+            <div class="photo-grid" id="photo-grid"></div>
+
+            <label class="check-row">
+              <input type="checkbox" id="show-upload-toggle">
+              <span>
+                <strong>允许收礼人在页面上继续加照片</strong>
+                <small>页面顶部会多出一个「照片」按钮。对方添加的照片只存在他自己的浏览器里，不会上传服务器。</small>
+              </span>
+            </label>
+          </section>
+
+          <!-- 03 围巾 -->
+          <section class="panel" id="panel-gift" data-panel="gift">
+            <header class="panel-head">
+              <span class="panel-kicker">03 / AR 礼物</span>
+              <h2>把围巾换成你的那一款</h2>
+              <p>第 5 幕会从礼盒里飞出一条 AR 围巾；需要时再授权摄像头进行试戴。也可以上传真实围巾照片，或使用内置格纹。</p>
+            </header>
+
+            <div class="gift-layout">
+              <div class="gift-media">
+                <div class="fabric-frame">
+                  <canvas id="scarf-canvas" width="512" height="512" aria-label="围巾面料预览"></canvas>
+                  <span class="fabric-cap">面料 / 织唛预览</span>
+                </div>
+                <label class="btn ghost block" for="scarf-input" tabindex="0" role="button">上传围巾照片</label>
+                <input type="file" id="scarf-input" accept="image/*" hidden>
+                <button class="link-btn" id="scarf-remove" type="button" hidden>改用内置格纹</button>
+              </div>
+
+              <div class="gift-fields">
+                <div class="field">
+                  <span class="field-label">内置羊绒配色预设</span>
+                  <div class="style-pills" id="scarf-style-pills" role="radiogroup" aria-label="围巾配色">
+                    <button type="button" class="style-pill is-active" data-scarf-style="camel"><span class="style-dot" style="background:#cfa977"></span>暖驼格纹</button>
+                    <button type="button" class="style-pill" data-scarf-style="burgundy"><span class="style-dot" style="background:#7c1d28"></span>圣诞酒红</button>
+                    <button type="button" class="style-pill" data-scarf-style="oatmeal"><span class="style-dot" style="background:#e2d7c5"></span>静奢燕麦</button>
+                  </div>
+                  <small>未上传围巾照片时使用所选羊绒配色；也可以上传真实围巾图</small>
+                </div>
+                <label class="field">
+                  <span class="field-label">织唛铭文</span>
+                  <input type="text" data-field="scarfMonogram" maxlength="18" placeholder="Forever · 2026">
+                  <small>围巾右下角米白标签上的字，建议 6–14 个字符</small>
+                </label>
+                <label class="field">
+                  <span class="field-label">围巾卡片配文</span>
+                  <input type="text" data-field="scarfQuote" maxlength="40" placeholder="想把整个冬天的温暖，都绕在你身边">
+                  <small>拍立得纪念照下方的那句话</small>
+                </label>
+                <div class="hint-box">
+                  <strong>怎么选围巾照片？</strong>
+                  <p>选一张格纹或纯色围巾的照片，正面、光线均匀最好。上传后会叠上一点羊绒斜纹，让它看起来像真的面料。</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 04 信 -->
+          <section class="panel" id="panel-letter" data-panel="letter">
+            <header class="panel-head">
+              <span class="panel-kicker">04 / 一封信</span>
+              <h2>写一封会慢慢浮现的信</h2>
+              <p>每一行会逐字打出来。落款会自动使用你在「开场」里写的送礼人名字。</p>
+            </header>
+
+            <label class="field">
+              <span class="field-label">信件标题</span>
+              <input type="text" data-field="letterTitle" maxlength="36" placeholder="生日快乐，也祝你圣诞快乐">
+            </label>
+
+            <label class="field">
+              <span class="field-label">信件正文</span>
+              <textarea id="letter-lines" rows="9" maxlength="1600" placeholder="每行一段，最多 8 段"></textarea>
+              <small><span id="letter-line-count">0</span> 段 · 只保存在这台设备上</small>
+            </label>
+          </section>
+
+          <!-- 05 音乐 -->
+          <section class="panel" id="panel-music" data-panel="music">
+            <header class="panel-head">
+              <span class="panel-kicker">05 / 双段背景音乐</span>
+              <h2>圣诞序曲 → 拆礼盒无缝切换生日歌</h2>
+              <p>前期默认播放立体声八音盒+铃铛版《We Wish You a Merry Christmas》，拆开礼盒瞬间无缝交叉淡入淡出至《生日快乐歌》。也可分别上传自己的 MP3 / M4A。</p>
+            </header>
+
+            <div class="music-dual-grid">
+              <div class="music-slot">
+                <div class="music-slot-head">
+                  <div>
+                    <strong>阶段一 · 圣诞主题曲</strong>
+                    <small>开启页 → 雪橇 → 圣诞树 → 吹蜡烛许愿</small>
+                  </div>
+                  <button class="btn ghost small" id="btn-synth-christmas" type="button">▶ 试听内置圣诞曲</button>
+                </div>
+
+                <label class="dropzone compact" id="music-christmas-drop" tabindex="0" role="button" aria-label="选择圣诞主题曲">
+                  <input type="file" id="music-christmas-input" accept="audio/*" hidden>
+                  <span class="dz-icon" aria-hidden="true">🎄</span>
+                  <strong>上传自定义圣诞主题曲（可选）</strong>
+                  <span class="dz-sub">MP3 / M4A / WAV / OGG · 最大 10 MB · 留空用内置曲</span>
+                </label>
+
+                <div class="music-card" id="music-christmas-card" hidden>
+                  <div class="music-info">
+                    <strong id="music-christmas-name"></strong>
+                    <span id="music-christmas-size"></span>
+                  </div>
+                  <audio id="music-christmas-preview" controls preload="metadata"></audio>
+                  <button class="link-btn" id="music-christmas-remove" type="button">移除，改回内置圣诞曲</button>
+                </div>
+              </div>
+
+              <div class="music-slot">
+                <div class="music-slot-head">
+                  <div>
+                    <strong>阶段二 · 生日快乐曲</strong>
+                    <small>拆开礼盒金光绽放瞬间无缝切入 → 围巾与信件</small>
+                  </div>
+                  <button class="btn ghost small" id="btn-synth-birthday" type="button">▶ 试听内置生日曲</button>
+                </div>
+
+                <label class="dropzone compact" id="music-birthday-drop" tabindex="0" role="button" aria-label="选择生日快乐曲">
+                  <input type="file" id="music-birthday-input" accept="audio/*" hidden>
+                  <span class="dz-icon" aria-hidden="true">🎂</span>
+                  <strong>上传自定义生日快乐曲（可选）</strong>
+                  <span class="dz-sub">MP3 / M4A / WAV / OGG · 最大 10 MB · 留空用内置曲</span>
+                </label>
+
+                <div class="music-card" id="music-birthday-card" hidden>
+                  <div class="music-info">
+                    <strong id="music-birthday-name"></strong>
+                    <span id="music-birthday-size"></span>
+                  </div>
+                  <audio id="music-birthday-preview" controls preload="metadata"></audio>
+                  <button class="link-btn" id="music-birthday-remove" type="button">移除，改回内置生日曲</button>
+                </div>
+              </div>
+            </div>
+
+            <audio id="synth-preview-audio" class="synth-preview-audio" controls hidden></audio>
+          </section>
+
+          <!-- 06 导出 -->
+          <section class="panel" id="panel-export" data-panel="export">
+            <header class="panel-head">
+              <span class="panel-kicker">06 / 保存</span>
+              <h2>把礼物保存下来</h2>
+              <p>先保存到网站文件夹，再点「预览完整网站」检查效果。确认无误后，把整个文件夹上传到任意支持 HTTPS 的静态托管服务。</p>
+            </header>
+
+            <div class="summary" id="summary"></div>
+
+            <div class="export-actions">
+              <button class="btn primary block" id="btn-save-folder" type="button">
+                保存到网站文件夹
+                <small>Chrome / Edge · 直接写入 config.js 和素材</small>
+              </button>
+              <button class="btn ghost block" id="btn-download-zip" type="button">
+                下载定制包 ZIP
+                <small>只含改动内容 · 解压后覆盖到网站目录</small>
+              </button>
+              <div class="export-sub">
+                <span class="export-links">
+                  <button class="link-btn" id="btn-download-config" type="button">只下载 config.js</button>
+                  <button class="link-btn js-clear-draft" type="button">清空本机草稿</button>
+                </span>
+                <a class="link-btn" href="./index.html" target="_blank" rel="noopener">预览完整网站 ↗</a>
+              </div>
+            </div>
+
+            <div class="hint-box">
+              <strong>上传到网上时，一定要用 HTTPS</strong>
+              <p>摄像头（手势 / AR 围巾试戴）和麦克风（吹蜡烛）只在 HTTPS 或 localhost 下被浏览器允许。直接把 index.html 发给对方、用 http 打开，会看不到这些效果。</p>
+            </div>
+
+            <details class="faq">
+              <summary>不会部署？看这里</summary>
+              <p>最简单的方式：把整个文件夹拖到 Netlify Drop，几秒后会得到一个 https 链接。国内访问更稳的方式是腾讯云 COS / 阿里云 OSS 的静态网站托管，绑定域名并开启 HTTPS。详细步骤见网站目录里的《使用说明.html》。</p>
+            </details>
+          </section>
+        </div>
+
+        <footer class="foot">
+          <span>冬日礼物网页 · 可定制版</span>
+          <span>内容只在本机处理，不会上传任何服务器</span>
+        </footer>
+      </div>
+
+      <aside class="preview-col">
+        <div class="preview-head">
+          <span>实时预览</span>
+          <div class="scene-tabs" id="scene-tabs" role="tablist" aria-label="预览场景">
+            <button class="scene-tab is-active" type="button" data-scene="opening" role="tab" aria-selected="true">开场</button>
+            <button class="scene-tab" type="button" data-scene="photos" role="tab" aria-selected="false">树</button>
+            <button class="scene-tab" type="button" data-scene="gift" role="tab" aria-selected="false">围巾</button>
+            <button class="scene-tab" type="button" data-scene="letter" role="tab" aria-selected="false">信</button>
+          </div>
+        </div>
+
+        <div class="phone">
+          <div class="phone-notch" aria-hidden="true"></div>
+          <div class="phone-screen">
+            <div class="scene is-active" data-scene="opening">
+              <div class="p-stars" aria-hidden="true"></div>
+              <div class="p-open-card">
+                <div class="p-badge" id="pv-badge">2026 · WINTER GIFT</div>
+                <div class="p-to" id="pv-to">To 亲爱的你</div>
+                <div class="p-line" id="pv-line">有一份礼物正在路上…</div>
+                <div class="p-btn">轻触开启</div>
+                <div class="p-tip">设备权限会在对应环节按需申请</div>
+              </div>
+            </div>
+
+            <div class="scene" data-scene="photos">
+              <div class="p-stars" aria-hidden="true"></div>
+              <div class="p-scene-title" id="pv-title">星愿圣诞树</div>
+              <div class="p-tree">
+                <div class="p-tree-glow" aria-hidden="true"></div>
+                <svg class="p-tree-svg" viewBox="0 0 200 320" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="pvTreeGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0" stop-color="#356b4d"></stop>
+                      <stop offset="0.55" stop-color="#1e4631"></stop>
+                      <stop offset="1" stop-color="#0d2418"></stop>
+                    </linearGradient>
+                  </defs>
+                  <polygon points="100,22 130,84 70,84" fill="url(#pvTreeGrad)"></polygon>
+                  <polygon points="100,58 148,150 52,150" fill="url(#pvTreeGrad)"></polygon>
+                  <polygon points="100,112 166,220 34,220" fill="url(#pvTreeGrad)"></polygon>
+                  <polygon points="100,176 186,292 14,292" fill="url(#pvTreeGrad)"></polygon>
+                  <rect x="93" y="288" width="14" height="26" rx="3" fill="#3d2c1d"></rect>
+                  <path d="M100 0l2.6 6.1 6.6.5-5 4.3 1.6 6.4-5.8-3.6-5.8 3.6 1.6-6.4-5-4.3 6.6-.5z" fill="#ffe7a9"></path>
+                </svg>
+                <div class="p-photo-wall" id="pv-photo-wall"></div>
+              </div>
+              <div class="p-hint" id="pv-photo-hint">还没有照片，显示默认纪念卡片</div>
+            </div>
+
+            <div class="scene" data-scene="gift">
+              <div class="p-stars" aria-hidden="true"></div>
+              <div class="p-badge">第 5 幕 · AR 围巾试戴</div>
+              <div class="p-scarf-wrap">
+                <div class="p-scarf" id="pv-scarf"></div>
+                <div class="p-fringe" aria-hidden="true"></div>
+              </div>
+              <div class="p-polaroid">
+                <div class="p-quote" id="pv-quote">想把整个冬天的温暖，都绕在你身边</div>
+                <div class="p-meta" id="pv-meta">To 亲爱的你 · From 一直陪着你的我</div>
+                <div class="p-year" id="pv-year">2026</div>
+              </div>
+            </div>
+
+            <div class="scene" data-scene="letter">
+              <div class="p-stars" aria-hidden="true"></div>
+              <div class="p-letter">
+                <div class="p-letter-orn" aria-hidden="true">✦</div>
+                <h3 id="pv-letter-title">生日快乐，也祝你圣诞快乐</h3>
+                <div class="p-letter-body" id="pv-letter-body"></div>
+                <div class="p-letter-sign" id="pv-letter-sign"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <p class="preview-note">预览只展示文字与素材的位置，完整 3D、手势与 AR 效果请打开网站查看。</p>
+        <a class="btn ghost block" href="./index.html" target="_blank" rel="noopener" id="preview-site">预览完整网站 ↗</a>
+        <p class="privacy-note">🔒 照片、音乐只在这台设备上处理，不会上传。</p>
+      </aside>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <noscript><p class="noscript">需要开启 JavaScript 才能使用定制工坊。</p></noscript>
+
+  <script src="./customizer/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>冬日礼物 · 使用说明</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #0e1524;
+    --line: rgba(255, 255, 255, 0.1);
+    --gold: #e8c98a;
+    --gold-strong: #f3d9a4;
+    --text: #f4efe6;
+    --muted: #9aa4b8;
+    --green: #7fbf9a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1000px 500px at 15% -10%, rgba(232, 201, 138, 0.12), transparent 65%),
+      radial-gradient(800px 500px at 90% 0%, rgba(95, 120, 190, 0.12), transparent 65%),
+      var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.85;
+    font-size: 15px;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 56px 22px 80px; }
+  header { margin-bottom: 38px; }
+  .eyebrow {
+    display: inline-block;
+    padding: 5px 12px;
+    border: 1px solid rgba(232, 201, 138, 0.35);
+    border-radius: 99px;
+    color: var(--gold);
+    font-size: 11px;
+    letter-spacing: 0.18em;
+  }
+  h1 { font-size: clamp(28px, 5vw, 40px); line-height: 1.25; margin: 18px 0 12px; font-weight: 600; }
+  .lead { color: var(--muted); max-width: 700px; margin: 0; }
+  h2 {
+    font-size: 21px;
+    margin: 46px 0 14px;
+    padding-top: 22px;
+    border-top: 1px solid var(--line);
+    font-weight: 600;
+  }
+  h3 { font-size: 16px; margin: 24px 0 8px; color: var(--gold-strong); font-weight: 600; }
+  p { margin: 10px 0; }
+  a { color: var(--gold-strong); text-decoration: none; border-bottom: 1px solid rgba(243, 217, 164, 0.35); }
+  code {
+    font-family: "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.9em;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 1px 6px;
+  }
+  pre {
+    background: #080d18;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    font-size: 13px;
+    line-height: 1.7;
+  }
+  pre code { background: none; border: 0; padding: 0; }
+  .box {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.015));
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 18px 20px;
+    margin: 18px 0;
+  }
+  .box.gold { border-color: rgba(232, 201, 138, 0.32); }
+  .box.danger { border-color: rgba(230, 130, 120, 0.35); }
+  .box h3 { margin-top: 0; }
+  ol, ul { padding-left: 22px; margin: 10px 0; }
+  li { margin: 7px 0; }
+  .steps { counter-reset: step; list-style: none; padding: 0; }
+  .steps > li {
+    counter-increment: step;
+    position: relative;
+    padding-left: 42px;
+    margin: 16px 0;
+  }
+  .steps > li::before {
+    content: counter(step);
+    position: absolute;
+    left: 0;
+    top: 1px;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 1px solid rgba(232, 201, 138, 0.45);
+    color: var(--gold);
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--gold); font-weight: 600; white-space: nowrap; }
+  .muted { color: var(--muted); }
+  .tag {
+    display: inline-block;
+    font-size: 11px;
+    padding: 1px 8px;
+    border-radius: 99px;
+    border: 1px solid var(--line);
+    color: var(--muted);
+    margin-right: 6px;
+  }
+  .tag.ok { color: var(--green); border-color: rgba(127, 191, 154, 0.4); }
+  footer { margin-top: 54px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  @media (max-width: 600px) {
+    body { font-size: 14px; }
+    .wrap { padding: 34px 16px 60px; }
+    table { display: block; overflow-x: auto; }
+    th, td { min-width: 130px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="eyebrow">WINTER GIFT · 使用说明</span>
+    <h1>把这份礼物，改成你们的故事</h1>
+    <p class="lead">不用写代码。填名字、放照片、换围巾、写信、选一首歌，然后导出成你自己的网页。整份体验共 6 幕，照片和声音都只在这台电脑上处理。</p>
+  </header>
+
+  <div class="box gold">
+    <h3>先看这里：三个文件分别干什么</h3>
+    <table>
+      <tr><th>文件</th><th>用途</th></tr>
+      <tr><td><code>开始定制.html</code></td><td>定制工坊。双击打开，所有内容都在这里改。</td></tr>
+      <tr><td><code>index.html</code></td><td>收礼人打开的完整礼物网页。</td></tr>
+      <tr><td><code>config.js</code></td><td>礼物内容的配置文件。保存到网站文件夹时，工坊会自动覆盖它；一般不用手改。</td></tr>
+    </table>
+    <p class="muted" style="margin-bottom:0"><code>src/</code>、<code>vendor/</code>、<code>assets/</code> 是网页运行需要的素材和代码，<code>本地预览.command</code> / <code>本地预览.bat</code> 和 <code>preview.py</code> 是本地预览脚本，都不要删除或改名。</p>
+  </div>
+
+  <h2>1. 30 秒做出第一版</h2>
+  <ol class="steps">
+    <li>双击 <code>开始定制.html</code>。推荐用 Chrome 或 Edge，屏幕大一点更好操作。</li>
+    <li>按左边 01–06 的顺序填写：称呼、照片、围巾、信、音乐。</li>
+    <li>右侧会实时预览文字和素材的位置。完整 3D、手势和 AR 效果要点“预览完整网站”才能看到。</li>
+    <li>到 <strong>06 保存与发布</strong>，点 <strong>保存到网站文件夹</strong>，或下载一个 ZIP。</li>
+  </ol>
+  <div class="box">
+    <h3>两种保存方式怎么选</h3>
+    <p><strong>保存到网站文件夹（推荐，Chrome / Edge 桌面版）：</strong>直接把新照片、音乐和 <code>config.js</code> 写回当前文件夹。选文件夹时，选中包含 <code>index.html</code> 的那一层。写完直接发布这个文件夹即可。</p>
+    <p><strong>下载定制包 ZIP：</strong>适合 Safari、手机，或想留一份备份。ZIP 里只有你改过的内容（<code>config.js</code>、<code>assets/</code> 和一份 <code>如何安装.txt</code>），<strong>不是完整网站</strong>。解压后按说明把这些文件覆盖到原网站目录，原来的 <code>index.html</code>、<code>src/</code>、<code>vendor/</code> 不要删。</p>
+    <p class="muted">“只下载 config.js”只改文字、不换照片和音乐时使用。如果换过素材，请用上面两种方式，否则新素材不会一起带走。想换电脑继续做，请复制整个文件夹，再把定制包覆盖进去。</p>
+  </div>
+
+  <h2>2. 先在电脑上预览完整效果</h2>
+  <p>浏览器不允许直接双击打开的网页读取本地 3D 模块和摄像头，所以 <code>index.html</code> 需要通过一个本地服务器打开。<strong>不要直接双击 index.html。</strong></p>
+  <h3>macOS</h3>
+  <p>需要电脑有 Python 3（macOS 自带的 python3 即可；没有就去 python.org 安装）。双击 <code>本地预览.command</code>，它会自动开一个本地服务器并打开浏览器。第一次若提示“无法打开”，右键 → 打开；或在终端执行 <code>chmod +x 本地预览.command</code>。</p>
+  <h3>Windows</h3>
+  <p>双击 <code>本地预览.bat</code>。需要电脑已安装 Python 3；没有的话到 python.org 下载安装，安装时勾选 “Add Python to PATH”。</p>
+  <h3>手动启动（macOS / Windows 通用）</h3>
+  <pre><code>cd 这个文件夹的路径
+python3 preview.py</code></pre>
+  <p>脚本会自动选一个空闲端口（通常 8080）并打开定制工坊；终端里也会打印地址。想直接看礼物，打开 <code>http://127.0.0.1:8080/index.html</code>（端口以终端显示为准）。</p>
+  <p class="muted">预览结束后，回到终端按 <code>Ctrl + C</code> 关闭服务器。</p>
+
+  <h2>3. 发布到网上，把链接发给对方</h2>
+  <p>收礼人需要一个 <strong>HTTPS 网址</strong> 才能使用摄像头、麦克风和手势。本地 <code>http://127.0.0.1</code> 是例外，可以直接调试。</p>
+  <h3>最简单：Netlify Drop</h3>
+  <ol class="steps">
+    <li>打开 <a href="https://app.netlify.com/drop" target="_blank" rel="noopener">app.netlify.com/drop</a>。</li>
+    <li>把整个文件夹拖进去（不要只拖定制包 ZIP，它不包含网站程序），等它上传完。</li>
+    <li>拿到分配的 <code>https://…netlify.app</code> 链接，用手机打开测试。</li>
+  </ol>
+  <p class="muted">国内访问 Netlify 可能不稳定。如果主要给国内的人看，建议用腾讯云 COS / 阿里云 OSS 的静态网站功能，或自己的服务器。上传时保持 <code>index.html</code> 在网站根目录。</p>
+  <h3>发布前检查</h3>
+  <ul>
+    <li>网址是 <code>https://</code> 开头。</li>
+    <li>手机用 Safari / Chrome 打开，不用微信内置浏览器。</li>
+    <li>进入体验后，只有手势/围巾试戴需要摄像头；许愿幕的吹气操作会单独请求麦克风。拒绝授权仍可用触摸和按钮完成流程。</li>
+    <li>背景音乐在你第一次点击“轻触开启”后播放。</li>
+  </ul>
+
+  <h2>4. 每一项内容在哪里改</h2>
+  <table>
+    <tr><th>想改什么</th><th>工坊步骤</th><th>写进 config.js 的字段</th></tr>
+    <tr><td>收礼人称呼</td><td>01 开场与称呼</td><td><code>recipientName</code></td></tr>
+    <tr><td>送礼人落款</td><td>01 开场与称呼</td><td><code>senderName</code></td></tr>
+    <tr><td>第一屏引导语</td><td>01 开场与称呼</td><td><code>openingLine</code></td></tr>
+    <tr><td>主题标题 / 浏览器标签</td><td>01 开场与称呼</td><td><code>themeTitle</code></td></tr>
+    <tr><td>围巾卡上的年份</td><td>01 开场与称呼</td><td><code>year</code></td></tr>
+    <tr><td>圣诞树上的照片</td><td>02 回忆照片</td><td><code>photos</code></td></tr>
+    <tr><td>围巾面料照片</td><td>03 AR 围巾礼物</td><td><code>scarfTexture</code></td></tr>
+    <tr><td>围巾织唛铭文</td><td>03 AR 围巾礼物</td><td><code>scarfMonogram</code></td></tr>
+    <tr><td>围巾纪念卡文案</td><td>03 AR 围巾礼物</td><td><code>scarfQuote</code></td></tr>
+    <tr><td>信标题 / 正文</td><td>04 一封信</td><td><code>letterTitle</code> / <code>letterLines</code></td></tr>
+    <tr><td>背景音乐</td><td>05 背景音乐</td><td><code>bgmUrl</code></td></tr>
+    <tr><td>允许对方继续加照片</td><td>02 回忆照片</td><td><code>showUploadButton</code></td></tr>
+  </table>
+  <div class="box">
+    <h3>手动改 config.js 的规则</h3>
+    <p>文件必须保留这一行开头：<code>export const GIFT_CONFIG = { … };</code>。路径用相对路径，比如 <code>./assets/photos/photo-01.jpg</code>，注意大小写。改完刷新页面。</p>
+    <p>照片建议 4–9 张，横竖都行；单张长边 1600px 左右就够，太大只会让网页变慢。音乐支持 MP3 / M4A / WAV / OGG / AAC，建议 5MB 以内，并且确认你有使用权。</p>
+  </div>
+
+  <h2>5. 常见问题</h2>
+  <h3>打开 index.html 一直停在“正在准备星光…”</h3>
+  <p>说明是直接双击打开的。用第 2 节的本地服务器或 HTTPS 网址打开。发布到网上后不会出现这个问题。</p>
+  <h3>照片上传了，预览里没变？</h3>
+  <p>先看照片数量有没有增加，处理大图需要一两秒。还不行就刷新页面；草稿会自动恢复。</p>
+  <h3>换电脑后，之前填的内容不见了</h3>
+  <p>草稿只保存在当前浏览器的本机数据库里，不会上传。换电脑前，先在 06 步导出定制包，或“保存到网站文件夹”；同时把整个网站文件夹一起拷走。</p>
+  <h3>想重新做一份</h3>
+  <p>顶部“清空草稿”，或 06 步底部的“清空本机草稿”。清空只删浏览器里的草稿，不会删你已经导出的文件。想保留当前版本，先复制一份文件夹。</p>
+  <h3>背景音乐没有声音</h3>
+  <p>浏览器要求先有一次点击才能播放，点“轻触开启”即可。再检查手机是否开了静音、音量是否为零、音乐格式是否被浏览器支持。</p>
+  <h3>摄像头 / 手势 / 围巾试戴没反应</h3>
+  <p>确认三点：网址是 HTTPS；浏览器弹权限时点了允许；不是微信内置浏览器。iPhone 请用 Safari，安卓用 Chrome。仍不行就换一台设备试。</p>
+  <h3>围巾照片怎么选</h3>
+  <p>选正面、光线均匀、图案完整的围巾平铺照或产品图。上传后会自动叠一层织物纹理并循环包裹，不建议用带人脸或复杂背景的照片。</p>
+  <h3>可以只要其中几幕吗</h3>
+  <p>当前版本六幕是完整流程，工坊不提供删幕开关。如果只需要某一幕，可以在浏览器地址后加 <code>?stage=tree</code>（或 <code>santa / wish / gift / scarf / letter</code>）直接打开对应场景，但正式礼物建议保留完整流程。</p>
+  <h3>手机能定制吗</h3>
+  <p>能填字、选照片和导出 ZIP，但手机解压和选文件夹不如电脑方便。建议在电脑上完成，再到手机上预览。</p>
+
+  <h2>6. 隐私与版权</h2>
+  <div class="box danger">
+    <p><strong>照片和音乐不会上传到任何服务器。</strong>工坊只在你的浏览器里压缩、预览、打包。导出的文件夹会包含这些素材，发给对方或上传网站前，请确认你愿意让对方看到。</p>
+    <p>请只使用你有权使用的照片和音乐。不要用未授权的商业歌曲、电影片段或别人的照片做礼物。这份模板仅限个人礼物用途，不能转售、二次分发或作为模板批量售卖，详见 <code>授权说明.txt</code>。</p>
+  </div>
+
+  <footer>
+    <p>冬日礼物 · 可定制版　|　建议使用 Chrome / Edge 定制，Safari / Chrome 预览。</p>
+    <p>遇到问题请通过购买平台联系卖家，附上浏览器版本和报错截图，会更快定位。</p>
+  </footer>
+</div>
+</body>
+</html>
