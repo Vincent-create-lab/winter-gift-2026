@@ -90,29 +90,110 @@ class OneEuroFilter {
   }
 }
 
-async function fetchBufferWithRace(urls, timeoutMs = 45000) {
+const MP_CACHE_NAME = "winter-gift-mp-v1";
+
+async function openMpCache() {
+  if (typeof caches === "undefined") return null;
+  try {
+    return await caches.open(MP_CACHE_NAME);
+  } catch {
+    return null;
+  }
+}
+
+async function fetchArrayBufferCached(cacheKey, urls, timeoutMs = 45000, hedgeDelayMs = 900) {
+  const cache = await openMpCache();
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit && hit.ok) {
+        return new Uint8Array(await hit.arrayBuffer());
+      }
+    } catch {
+      // 忽略缓存读取异常，回退到网络请求
+    }
+  }
+
+  let data;
   if (urls.length === 1) {
     const resp = await withTimeout(fetch(urls[0]), timeoutMs, urls[0]);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    return new Uint8Array(await resp.arrayBuffer());
+    data = new Uint8Array(await resp.arrayBuffer());
+  } else {
+    const controllers = urls.map(() => new AbortController());
+    const startFetch = async (url, idx) => {
+      const resp = await withTimeout(
+        fetch(url, { signal: controllers[idx].signal }),
+        timeoutMs,
+        url
+      );
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      controllers.forEach((ctrl, j) => {
+        if (j !== idx) ctrl.abort();
+      });
+      return buf;
+    };
+
+    data = await new Promise((resolve, reject) => {
+      let settled = false;
+      let failedCount = 0;
+      const errors = [];
+      const started = new Set();
+      let hedgeTimer = null;
+
+      const launch = (idx) => {
+        if (settled || started.has(idx)) return;
+        started.add(idx);
+        startFetch(urls[idx], idx).then(
+          (buf) => {
+            if (settled) return;
+            settled = true;
+            if (hedgeTimer) clearTimeout(hedgeTimer);
+            resolve(buf);
+          },
+          (err) => {
+            errors[idx] = err;
+            failedCount++;
+            if (idx === 0 && !settled) {
+              if (hedgeTimer) {
+                clearTimeout(hedgeTimer);
+                hedgeTimer = null;
+              }
+              for (let j = 1; j < urls.length; j++) launch(j);
+            }
+            if (!settled && failedCount === urls.length) {
+              settled = true;
+              reject(new AggregateError(errors, "All MediaPipe sources failed"));
+            }
+          }
+        );
+      };
+
+      launch(0);
+      hedgeTimer = setTimeout(() => {
+        hedgeTimer = null;
+        for (let j = 1; j < urls.length; j++) launch(j);
+      }, hedgeDelayMs);
+    });
   }
 
-  const controllers = urls.map(() => new AbortController());
-  const tasks = urls.map(async (url, idx) => {
-    const resp = await withTimeout(
-      fetch(url, { signal: controllers[idx].signal }),
-      timeoutMs,
-      url
-    );
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = new Uint8Array(await resp.arrayBuffer());
-    controllers.forEach((ctrl, j) => {
-      if (j !== idx) ctrl.abort();
-    });
-    return data;
-  });
+  if (cache && data?.byteLength) {
+    try {
+      cache
+        .put(
+          cacheKey,
+          new Response(data.slice(0), {
+            headers: { "Content-Type": "application/octet-stream" }
+          })
+        )
+        .catch(() => {});
+    } catch {
+      // 忽略配额或隐私模式缓存写入异常
+    }
+  }
 
-  return Promise.any(tasks);
+  return data;
 }
 
 export class MediaVision {
@@ -126,9 +207,12 @@ export class MediaVision {
     this.vision = null;
     this.visionPromise = null;
     this.handLandmarker = null;
+    this.handPromise = null;
     this.faceLandmarker = null;
+    this.facePromise = null;
     this.modelBuffers = { hand: null, face: null };
     this.modelPromises = { hand: null, face: null };
+    this._warmupCanvas = null;
 
     this.lastVideoTime = -1;
     this.lastMpTimestamp = 0;
@@ -291,33 +375,41 @@ export class MediaVision {
 
     this.visionPromise = (async () => {
       const { FilesetResolver } = await this._loadMediaPipeModule();
-      if (!isLocalHost) {
-        try {
-          this.vision = await Promise.any([
-            withTimeout(
-              FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm"),
-              45000,
-              "local wasm"
-            ),
-            withTimeout(
-              FilesetResolver.forVisionTasks(
-                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
-              ),
-              30000,
-              "cdn wasm"
-            )
-          ]);
-          return this.vision;
-        } catch {
-          // 回退到本地 wasm
-        }
+      const baseVision = await FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm");
+
+      // 真正预取并持久化缓存 WASM 二进制与加载器（线上支持本地/CDN 延迟对冲竞速）
+      try {
+        const isSimd = baseVision.wasmBinaryPath.includes("wasm_internal");
+        const variant = isSimd ? "wasm_internal" : "wasm_nosimd_internal";
+        const loaderFile = `vision_${variant}.js`;
+        const wasmFile = `vision_${variant}.wasm`;
+
+        const localBase = "./vendor/mediapipe/wasm";
+        const cdnBase = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm";
+        const loaderUrls = isLocalHost
+          ? [`${localBase}/${loaderFile}`]
+          : [`${localBase}/${loaderFile}`, `${cdnBase}/${loaderFile}`];
+        const wasmUrls = isLocalHost
+          ? [`${localBase}/${wasmFile}`]
+          : [`${localBase}/${wasmFile}`, `${cdnBase}/${wasmFile}`];
+
+        const [loaderBytes, wasmBytes] = await Promise.all([
+          fetchArrayBufferCached(`mp-wasm/${loaderFile}`, loaderUrls, 30000, 800),
+          fetchArrayBufferCached(`mp-wasm/${wasmFile}`, wasmUrls, 45000, 800)
+        ]);
+
+        const wasmLoaderPath = URL.createObjectURL(
+          new Blob([loaderBytes], { type: "text/javascript" })
+        );
+        const wasmBinaryPath = URL.createObjectURL(
+          new Blob([wasmBytes], { type: "application/wasm" })
+        );
+        this.vision = { wasmLoaderPath, wasmBinaryPath };
+        return this.vision;
+      } catch {
+        this.vision = baseVision;
+        return this.vision;
       }
-      this.vision = await withTimeout(
-        FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm"),
-        60000,
-        "MediaPipe local WASM"
-      );
-      return this.vision;
     })();
 
     return this.visionPromise;
@@ -334,42 +426,75 @@ export class MediaVision {
     const localUrl = `./vendor/mediapipe/models/${modelFile}`;
     const urls = isLocalHost ? [localUrl] : [localUrl, cdnUrl];
 
-    this.modelPromises[kind] = fetchBufferWithRace(urls, 45000)
+    this.modelPromises[kind] = fetchArrayBufferCached(`mp-model/${modelFile}`, urls, 45000, 900)
       .then((buf) => {
         this.modelBuffers[kind] = buf;
         return buf;
       })
-      .catch(() => null);
+      .catch(() => {
+        this.modelPromises[kind] = null;
+        return null;
+      });
 
     return this.modelPromises[kind];
   }
 
-  // 在雪橇幕后台静默预取手势 WASM 与模型，不申请摄像头权限
+  // 在开启页 / 雪橇幕后台静默预热整个手势实例（含 WASM 编译与着色器预热），不申请摄像头权限
+  warmupHandLandmarker() {
+    return this.initHandLandmarker().catch(() => false);
+  }
+
   preloadHandAssets() {
-    this._ensureVision().catch(() => {});
-    this._prefetchModelBuffer("hand", "hand_landmarker.task").catch(() => {});
+    this.warmupHandLandmarker();
+  }
+
+  _warmupInference(landmarker) {
+    if (!landmarker || typeof document === "undefined") return;
+    try {
+      if (!this._warmupCanvas) {
+        const c = document.createElement("canvas");
+        c.width = 64;
+        c.height = 64;
+        const ctx = c.getContext("2d");
+        if (ctx) {
+          ctx.fillStyle = "#000";
+          ctx.fillRect(0, 0, 64, 64);
+        }
+        this._warmupCanvas = c;
+      }
+      landmarker.detectForVideo(this._warmupCanvas, this._nextMpTimestamp(1));
+    } catch {
+      // 忽略预热帧异常，不影响正常摄像头推理
+    }
   }
 
   async _createLandmarkerWithFallback(LandmarkerClass, optionsBase, kind, modelFile) {
-    const vision = await this._ensureVision();
-    const cachedBuf = await this._prefetchModelBuffer(kind, modelFile);
+    const [vision, cachedBuf] = await Promise.all([
+      this._ensureVision(),
+      this._prefetchModelBuffer(kind, modelFile)
+    ]);
     const delegates = isIOS ? ["CPU"] : ["GPU", "CPU"];
 
     if (cachedBuf) {
-      for (const delegate of delegates) {
+      for (let i = 0; i < delegates.length; i++) {
+        const delegate = delegates[i];
         try {
-          const timeoutMs = delegate === "GPU" ? 8000 : 60000;
-          return await withTimeout(
+          const timeoutMs = delegate === "GPU" ? 6000 : 45000;
+          const assetBuf = i < delegates.length - 1 ? cachedBuf.slice(0) : cachedBuf;
+          const instance = await withTimeout(
             LandmarkerClass.createFromOptions(vision, {
               ...optionsBase,
               baseOptions: {
-                modelAssetBuffer: cachedBuf.slice(0),
+                modelAssetBuffer: assetBuf,
                 delegate
               }
             }),
             timeoutMs,
             `${modelFile} buffer (${delegate})`
           );
+          this.modelBuffers[kind] = null;
+          this._warmupInference(instance);
+          return instance;
         } catch {
           // 尝试下一个 delegate
         }
@@ -379,8 +504,8 @@ export class MediaVision {
     const fallbackPath = `./vendor/mediapipe/models/${modelFile}`;
     for (const delegate of delegates) {
       try {
-        const timeoutMs = delegate === "GPU" ? 8000 : 60000;
-        return await withTimeout(
+        const timeoutMs = delegate === "GPU" ? 6000 : 45000;
+        const instance = await withTimeout(
           LandmarkerClass.createFromOptions(vision, {
             ...optionsBase,
             baseOptions: {
@@ -391,6 +516,9 @@ export class MediaVision {
           timeoutMs,
           `${modelFile} path (${delegate})`
         );
+        this.modelBuffers[kind] = null;
+        this._warmupInference(instance);
+        return instance;
       } catch {
         // 尝试下一个 delegate
       }
@@ -400,34 +528,59 @@ export class MediaVision {
 
   async initHandLandmarker() {
     if (this.handLandmarker) return true;
-    try {
-      const { HandLandmarker } = await this._loadMediaPipeModule();
-      this.handLandmarker = await this._createLandmarkerWithFallback(
-        HandLandmarker,
-        { runningMode: "VIDEO", numHands: 2 },
-        "hand",
-        "hand_landmarker.task"
-      );
-      return Boolean(this.handLandmarker);
-    } catch {
-      return false;
-    }
+    if (this.handPromise) return this.handPromise;
+
+    // 立即并行启动模型下载与 JS/WASM 加载，避免串行瀑布
+    this._prefetchModelBuffer("hand", "hand_landmarker.task").catch(() => {});
+    this.handPromise = (async () => {
+      try {
+        const { HandLandmarker } = await this._loadMediaPipeModule();
+        this.handLandmarker = await this._createLandmarkerWithFallback(
+          HandLandmarker,
+          { runningMode: "VIDEO", numHands: 2 },
+          "hand",
+          "hand_landmarker.task"
+        );
+        if (!this.handLandmarker) {
+          this.handPromise = null;
+          return false;
+        }
+        return true;
+      } catch {
+        this.handPromise = null;
+        return false;
+      }
+    })();
+
+    return this.handPromise;
   }
 
   async initFaceLandmarker() {
     if (this.faceLandmarker) return true;
-    try {
-      const { FaceLandmarker } = await this._loadMediaPipeModule();
-      this.faceLandmarker = await this._createLandmarkerWithFallback(
-        FaceLandmarker,
-        { runningMode: "VIDEO", numFaces: 1 },
-        "face",
-        "face_landmarker.task"
-      );
-      return Boolean(this.faceLandmarker);
-    } catch {
-      return false;
-    }
+    if (this.facePromise) return this.facePromise;
+
+    this._prefetchModelBuffer("face", "face_landmarker.task").catch(() => {});
+    this.facePromise = (async () => {
+      try {
+        const { FaceLandmarker } = await this._loadMediaPipeModule();
+        this.faceLandmarker = await this._createLandmarkerWithFallback(
+          FaceLandmarker,
+          { runningMode: "VIDEO", numFaces: 1 },
+          "face",
+          "face_landmarker.task"
+        );
+        if (!this.faceLandmarker) {
+          this.facePromise = null;
+          return false;
+        }
+        return true;
+      } catch {
+        this.facePromise = null;
+        return false;
+      }
+    })();
+
+    return this.facePromise;
   }
 
   isVideoReady() {

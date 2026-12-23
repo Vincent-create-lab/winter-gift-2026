@@ -397,7 +397,7 @@ async function ensureScarfStage() {
 async function ensureVision() {
   if (vision) return vision;
   if (!visionModulePromise) {
-    visionModulePromise = import("./media.js").then(({ MediaVision }) => {
+    visionModulePromise = import("./media.js?v=20261223b").then(({ MediaVision }) => {
       if (!vision) vision = new MediaVision(webcamEl);
       return vision;
     });
@@ -592,6 +592,8 @@ async function initVisionAsync(forceRetry = false, requestAudio = true) {
   setVisionStatus("📷 请求权限…", false);
   try {
     const v = await ensureVision();
+    // 与摄像头授权/启动完全并行加载手势模型，避免串行等待
+    const handWarmPromise = v.initHandLandmarker();
     const res = await v.initCamera(false, requestAudio);
     cameraAvailable = res.ok;
     if (res.ok) {
@@ -602,11 +604,13 @@ async function initVisionAsync(forceRetry = false, requestAudio = true) {
         refreshScarfControls();
       }
 
-      setVisionStatus("✋ 加载手势模型…", false);
-      handReady = await v.initHandLandmarker();
+      if (!v.handLandmarker) {
+        setVisionStatus("✋ 加载手势模型…", false);
+      }
+      handReady = await handWarmPromise;
       if (handReady) {
         setVisionStatus("✋ 手势就绪", true);
-        ensureFaceLandmarker();
+        setTimeout(() => ensureFaceLandmarker(), 1500);
       } else {
         setVisionStatus("📷 AR 就绪（手势离线）", false);
       }
@@ -958,10 +962,10 @@ export async function setStage(nextStage) {
       }
     );
 
-    // 在雪橇开场期间后台静默预热 MediaPipe 与后续各幕模块
+    // 在雪橇开场期间兜底触发手势模型与后续各幕静默预热（若开启页已预热则自动复用）
     setTimeout(() => {
       if (currentStage !== "OPENING") {
-        ensureVision().then((v) => v.preloadHandAssets()).catch(() => {});
+        ensureVision().then((v) => v.warmupHandLandmarker()).catch(() => {});
         ensureTreeStage().catch(() => {});
       }
     }, 180);
@@ -1248,6 +1252,10 @@ function handleStartExperience(e) {
   audio.unlock(initialTrack);
   updateMuteButton();
   setStage(targetStage);
+  // 在点击开启的同一次用户手势内补发摄像头+麦克风合并授权（页面加载时已拿到就跳过）
+  if (!cameraAvailable && !cameraInitRunning) {
+    initVisionAsync(true, true);
+  }
 }
 
 btnStart.disabled = false;
@@ -1638,11 +1646,13 @@ function animate(now) {
   }
 }
 
-// 开启页展示后错峰静默预热 3D 渲染核心（绝不阻塞首屏点击）
+// 一进入页面立即请求摄像头 + 麦克风合并授权（恢复 ac35aaa 的提速修复），并与授权并行加载手势模型；
+// 3D 渲染核心错峰静默预热，不阻塞首屏点击
 if (initialOverrideStage) {
   setStage(initialOverrideStage);
-  initVisionAsync(false, false);
+  initVisionAsync(false, true);
 } else {
+  initVisionAsync(false, true);
   setTimeout(() => {
     ensureEngineReady().catch(() => {});
   }, 60);

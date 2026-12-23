@@ -22,6 +22,20 @@ os.chdir(ROOT)
 class Handler(http.server.SimpleHTTPRequestHandler):
     # HTTP/1.1 让浏览器复用连接，避免一次加载几十个模块时被重置
     protocol_version = "HTTP/1.1"
+    extensions_map = {
+        **http.server.SimpleHTTPRequestHandler.extensions_map,
+        ".wasm": "application/wasm",
+        ".mjs": "text/javascript; charset=utf-8",
+        ".task": "application/octet-stream",
+    }
+
+    def end_headers(self):
+        # 离线静态依赖（Three.js / MediaPipe WASM 与模型）启用强缓存，避免重复传输 16MB+
+        if self.path.startswith("/vendor/"):
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        else:
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
 
     def log_message(self, *args):  # 保持终端干净
         pass
