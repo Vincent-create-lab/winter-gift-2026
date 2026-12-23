@@ -394,6 +394,12 @@ export class GiftAudio {
         g.connect(this.bgmDuckGain);
         this.trackState[key].gain = g;
       });
+
+      this.ctx.addEventListener?.("statechange", () => {
+        if (this.started && !this.muted && this.ctx && this.ctx.state !== "running") {
+          this.ctx.resume().catch(() => {});
+        }
+      });
     }
     return true;
   }
@@ -408,8 +414,19 @@ export class GiftAudio {
         this._startHtmlFallbackTrack(this.desiredTrackKey);
         return true;
       }
-      if (this.ctx.state === "suspended") {
-        this.ctx.resume().catch(() => {});
+      if (this.ctx.state !== "running") {
+        this.ctx
+          .resume()
+          .then(() => {
+            if (!this.started || this.muted || !this.ctx) return;
+            const st = this.trackState[this.currentTrackKey];
+            if (st?.gain) {
+              const t = this.ctx.currentTime;
+              st.gain.gain.cancelScheduledValues(t);
+              st.gain.gain.setTargetAtTime(0.78, t, 0.12);
+            }
+          })
+          .catch(() => {});
       }
       // 播放 1 帧无声缓冲完成 iOS Safari Web Audio 同步解锁
       const silent = this.ctx.createBuffer(1, 1, 22050);
@@ -430,8 +447,19 @@ export class GiftAudio {
   }
 
   resumeIfNeeded() {
-    if (this.ctx && this.ctx.state === "suspended") {
-      this.ctx.resume().catch(() => {});
+    if (this.ctx && this.ctx.state !== "running") {
+      this.ctx
+        .resume()
+        .then(() => {
+          if (!this.started || this.muted || !this.ctx) return;
+          const st = this.trackState[this.currentTrackKey];
+          if (st?.gain) {
+            const t = this.ctx.currentTime;
+            st.gain.gain.cancelScheduledValues(t);
+            st.gain.gain.setTargetAtTime(0.78, t, 0.12);
+          }
+        })
+        .catch(() => {});
     }
     const el = this.trackState[this.currentTrackKey]?.fallbackEl;
     if (el && !this.muted && el.paused) {
@@ -588,6 +616,10 @@ export class GiftAudio {
     const otherKey = trackKey === "christmas" ? "birthday" : "christmas";
     const targetState = this.trackState[trackKey];
 
+    if (this.ctx && this.ctx.state !== "running") {
+      this.resumeIfNeeded();
+    }
+
     if (targetState.playing && this.currentTrackKey === trackKey) {
       if (this.ctx && targetState.gain) {
         const now = this.ctx.currentTime;
@@ -604,7 +636,7 @@ export class GiftAudio {
       return;
     }
 
-    if (this.ctx.state === "suspended") {
+    if (this.ctx.state !== "running") {
       this.ctx.resume().catch(() => {});
     }
 
@@ -624,7 +656,7 @@ export class GiftAudio {
       }
     });
     if (this.masterGain && this.ctx) {
-      if (!this.muted && this.ctx.state === "suspended") {
+      if (!this.muted && this.ctx.state !== "running") {
         this.ctx.resume().catch(() => {});
       }
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.92, this.ctx.currentTime, 0.04);
@@ -638,7 +670,7 @@ export class GiftAudio {
 
   _playCelestaNote(freq, peakGain = 0.34, decay = 1.2) {
     if (!this.ctx || !this.sfxGain) return;
-    if (this.ctx.state === "suspended") {
+    if (this.ctx.state !== "running") {
       this.ctx.resume().catch(() => {});
     }
     const now = this.ctx.currentTime;
@@ -824,6 +856,12 @@ export class GiftAudio {
     if (this.micStream) {
       this.micStream.getTracks().forEach((t) => t.stop());
       this.micStream = null;
+      if (this.started && !this.muted) {
+        this.resumeIfNeeded();
+        setTimeout(() => {
+          if (this.started && !this.muted) this.resumeIfNeeded();
+        }, 220);
+      }
     }
   }
 }

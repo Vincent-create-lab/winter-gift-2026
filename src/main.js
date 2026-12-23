@@ -1,5 +1,5 @@
 import { GIFT_CONFIG } from "../config.js";
-import { GiftAudio } from "./audio.js";
+import { GiftAudio } from "./audio.js?v=20261223c";
 
 const STAGES = [
   "OPENING",
@@ -397,7 +397,7 @@ async function ensureScarfStage() {
 async function ensureVision() {
   if (vision) return vision;
   if (!visionModulePromise) {
-    visionModulePromise = import("./media.js?v=20261223b").then(({ MediaVision }) => {
+    visionModulePromise = import("./media.js?v=20261223c").then(({ MediaVision }) => {
       if (!vision) vision = new MediaVision(webcamEl);
       return vision;
     });
@@ -595,6 +595,12 @@ async function initVisionAsync(forceRetry = false, requestAudio = true) {
     // 与摄像头授权/启动完全并行加载手势模型，避免串行等待
     const handWarmPromise = v.initHandLandmarker();
     const res = await v.initCamera(false, requestAudio);
+    if (audio.started && !audio.muted) {
+      audio.resumeIfNeeded();
+      setTimeout(() => {
+        if (audio.started && !audio.muted) audio.resumeIfNeeded();
+      }, 260);
+    }
     cameraAvailable = res.ok;
     if (res.ok) {
       webcamEl.style.transform = v.facingMode === "user" ? "scaleX(-1)" : "none";
@@ -1347,6 +1353,16 @@ function handleCanvasTap(clientX, clientY) {
   audio.playSparkle();
   refreshTreeControls();
 }
+
+document.addEventListener(
+  "pointerdown",
+  () => {
+    if (audio.started && !audio.muted) {
+      audio.resumeIfNeeded();
+    }
+  },
+  { passive: true }
+);
 
 canvasContainer.addEventListener("pointerdown", (e) => {
   if (!audio.started && currentStage !== "OPENING") {
