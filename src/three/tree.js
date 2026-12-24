@@ -111,7 +111,7 @@ export class TreeStage {
 
   _buildTreeParticles() {
     const caneTex = createCandyCaneTexture();
-    const sphereGeo = new THREE.SphereGeometry(0.42, 20, 20);
+    const sphereGeo = new THREE.SphereGeometry(0.42, 14, 14);
     const boxGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
     const crystalGeo = new THREE.OctahedronGeometry(0.36, 0);
     const curve = new THREE.CatmullRomCurve3([
@@ -146,12 +146,13 @@ export class TreeStage {
       emissive: 0x03180a,
       emissiveIntensity: 0.35
     });
-    const redMat = new THREE.MeshPhysicalMaterial({
-      color: 0x991124,
-      metalness: 0.25,
-      roughness: 0.2,
-      clearcoat: 1.0,
-      emissive: 0x2c0308
+    const redMat = new THREE.MeshStandardMaterial({
+      color: 0xa61428,
+      metalness: 0.35,
+      roughness: 0.16,
+      envMapIntensity: 1.6,
+      emissive: 0x2c0308,
+      emissiveIntensity: 0.35
     });
     const candyMat = new THREE.MeshStandardMaterial({ map: caneTex, roughness: 0.35 });
     const lightMat = new THREE.MeshBasicMaterial({ color: 0xffe5a8 });

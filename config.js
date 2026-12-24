@@ -5,7 +5,7 @@ export const GIFT_CONFIG = {
   senderName: "一直陪着你的我",
 
   // 开启页与主题文案
-  openingLine: "有一份礼物正在路上…",
+  openingLine: "点亮今夜的星光…",
   themeTitle: "Happy Birthday & Merry Christmas",
   year: "2026",
 

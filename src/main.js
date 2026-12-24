@@ -1,5 +1,5 @@
 import { GIFT_CONFIG } from "../config.js";
-import { GiftAudio } from "./audio.js?v=20261224a";
+import { GiftAudio } from "./audio.js?v=20261224b";
 
 const STAGES = [
   "OPENING",
@@ -344,7 +344,7 @@ async function ensureTreeStage() {
   await ensureEngineReady();
   if (treeStage) return treeStage;
   if (!treePromise) {
-    treePromise = Promise.all([import("./three/tree.js"), ensurePhotoStore()]).then(
+    treePromise = Promise.all([import("./three/tree.js?v=20261224b"), ensurePhotoStore()]).then(
       ([{ TreeStage }]) => {
         if (!treeStage) {
           treeStage = new TreeStage(scene, glowTexture);
@@ -397,7 +397,7 @@ async function ensureScarfStage() {
 async function ensureVision() {
   if (vision) return vision;
   if (!visionModulePromise) {
-    visionModulePromise = import("./media.js?v=20261224a").then(({ MediaVision }) => {
+    visionModulePromise = import("./media.js?v=20261224b").then(({ MediaVision }) => {
       if (!vision) vision = new MediaVision(webcamEl);
       return vision;
     });
@@ -968,16 +968,13 @@ export async function setStage(nextStage) {
       }
     );
 
-    // 在雪橇开场期间兜底触发手势模型与后续各幕静默预热（若开启页已预热则自动复用）
+    // 在雪橇开场期间仅兜底预热手势模型与圣诞树（避免提前构建后续重幕抢占首屏性能）
     setTimeout(() => {
       if (currentStage !== "OPENING") {
         ensureVision().then((v) => v.warmupHandLandmarker()).catch(() => {});
         ensureTreeStage().catch(() => {});
       }
     }, 180);
-    setTimeout(() => ensureWishStage().catch(() => {}), 900);
-    setTimeout(() => ensureGiftStage().catch(() => {}), 1500);
-    setTimeout(() => ensureScarfStage().catch(() => {}), 2100);
   } else if (nextStage === "TREE") {
     const tree = await ensureTreeStage();
     if (transitionId !== stageTransitionToken) return;
@@ -992,6 +989,9 @@ export async function setStage(nextStage) {
     if (!cameraAvailable && !cameraInitRunning) {
       initVisionAsync(false, false);
     }
+    setTimeout(() => {
+      if (currentStage === "TREE") ensureWishStage().catch(() => {});
+    }, 2500);
   } else if (nextStage === "WISH") {
     const [tree, wish] = await Promise.all([ensureTreeStage(), ensureWishStage()]);
     if (transitionId !== stageTransitionToken) return;
@@ -1000,6 +1000,9 @@ export async function setStage(nextStage) {
     tree.setStarVisible(false);
     treeRotation.x = 0;
     cameraTargetZ = getBaseCameraZ("WISH");
+    setTimeout(() => {
+      if (currentStage === "WISH") ensureGiftStage().catch(() => {});
+    }, 800);
 
     blowMeterWrap.classList.remove("hidden");
     blowMeterFill.style.width = "0%";
@@ -1047,6 +1050,9 @@ export async function setStage(nextStage) {
     tree.setStarVisible(true);
     tree.setMode("STARS");
     cameraTargetZ = getBaseCameraZ("GIFT");
+    setTimeout(() => {
+      if (currentStage === "GIFT") ensureScarfStage().catch(() => {});
+    }, 400);
 
     unwrapProgress = 0;
     unwrapAudioPlayed = false;
@@ -1669,6 +1675,13 @@ if (initialOverrideStage) {
 } else {
   initVisionAsync(false, true);
   setTimeout(() => {
-    ensureEngineReady().catch(() => {});
+    ensureEngineReady()
+      .then(() => ensureTreeStage())
+      .then(() => {
+        if (renderer && scene && camera) {
+          renderer.compile(scene, camera);
+        }
+      })
+      .catch(() => {});
   }, 60);
 }
