@@ -1,6 +1,10 @@
 // 双段立体声八音盒合成 + Web Audio 双轨无缝交叉淡入淡出（iOS Safari 全兼容）+ 吹蜡烛麦克风感应
 
 const SYNTH_SAMPLE_RATE = 22050;
+const isIOSAudio =
+  typeof navigator !== "undefined" &&
+  (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 
 function writeAscii(view, offset, text) {
   for (let i = 0; i < text.length; i++) {
@@ -275,6 +279,13 @@ export class GiftAudio {
     };
 
     this.fallbackWavUrls = { christmas: null, birthday: null };
+    this.useHtmlBgm = isIOSAudio;
+    this.bgmEl = null;
+    this._htmlBgmUrl = "";
+    this.switchToken = 0;
+    this.bgmFadeTimer = null;
+    this.activeBgmSource = null;
+    this.pendingStartTimer = null;
     this.bgmPrewarmed = false;
 
     // 预合成双曲音频采样并启动外部音频预取，不阻塞首屏渲染
@@ -310,6 +321,15 @@ export class GiftAudio {
     this.bgmPrewarmed = true;
     this._getSynthChannels("christmas");
     this._getSynthChannels("birthday");
+
+    if (this.useHtmlBgm) {
+      if (!this.fallbackWavUrls.christmas) {
+        this.fallbackWavUrls.christmas = encodeStereoWavUrl(this._getSynthChannels("christmas"));
+      }
+      if (!this.fallbackWavUrls.birthday) {
+        this.fallbackWavUrls.birthday = encodeStereoWavUrl(this._getSynthChannels("birthday"));
+      }
+    }
 
     if (this.urls.christmas) {
       this._prefetchTrackBuffer("christmas");
@@ -404,43 +424,153 @@ export class GiftAudio {
     return true;
   }
 
+  _ensureHtmlBgmEl() {
+    if (!this.bgmEl) {
+      const el = new Audio();
+      el.loop = true;
+      el.preload = "auto";
+      el.setAttribute("playsinline", "");
+      el.setAttribute("webkit-playsinline", "");
+      el.addEventListener("error", () => {
+        const key = this.currentTrackKey || "christmas";
+        if (!this.fallbackWavUrls[key]) {
+          this.fallbackWavUrls[key] = encodeStereoWavUrl(this._getSynthChannels(key));
+        }
+        if (this._htmlBgmUrl !== this.fallbackWavUrls[key]) {
+          this._htmlBgmUrl = this.fallbackWavUrls[key];
+          el.src = this._htmlBgmUrl;
+          if (this.started && !this.muted) {
+            el.play().catch(() => {});
+          }
+        }
+      });
+      this.bgmEl = el;
+    }
+    return this.bgmEl;
+  }
+
+  _getTrackHtmlUrl(key) {
+    if (!this.fallbackWavUrls[key]) {
+      this.fallbackWavUrls[key] = encodeStereoWavUrl(this._getSynthChannels(key));
+    }
+    return this.urls[key] || this.fallbackWavUrls[key];
+  }
+
+  _playHtmlBgmTrack(key, restart = false) {
+    if (this.bgmFadeTimer) {
+      clearInterval(this.bgmFadeTimer);
+      this.bgmFadeTimer = null;
+    }
+    const el = this._ensureHtmlBgmEl();
+    const targetUrl = this._getTrackHtmlUrl(key);
+    const urlChanged = this._htmlBgmUrl !== targetUrl;
+
+    if (urlChanged || restart) {
+      try {
+        el.pause();
+      } catch {
+        // Ignore pause error
+      }
+      if (urlChanged) {
+        this._htmlBgmUrl = targetUrl;
+        el.src = targetUrl;
+      }
+      try {
+        el.currentTime = 0;
+      } catch {
+        // Ignore seek error before metadata ready
+      }
+    }
+
+    el.muted = this.muted;
+    el.volume = 0.78;
+    this.currentTrackKey = key;
+    this.trackState.christmas.playing = key === "christmas";
+    this.trackState.birthday.playing = key === "birthday";
+    el.play().catch(() => {});
+  }
+
+  _hardStopAllWebAudioTracks() {
+    if (this.pendingStartTimer) {
+      clearTimeout(this.pendingStartTimer);
+      this.pendingStartTimer = null;
+    }
+    const now = this.ctx ? this.ctx.currentTime : 0;
+    ["christmas", "birthday"].forEach((key) => {
+      const st = this.trackState[key];
+      if (!st) return;
+      if (st.stopTimer) {
+        clearTimeout(st.stopTimer);
+        st.stopTimer = null;
+      }
+      if (st.source) {
+        try {
+          st.source.stop();
+          st.source.disconnect();
+        } catch {
+          // Ignore already stopped
+        }
+        st.source = null;
+      }
+      if (st.gain && this.ctx) {
+        try {
+          st.gain.gain.cancelScheduledValues(now);
+          st.gain.gain.setValueAtTime(0.0001, now);
+        } catch {
+          // Ignore gain reset error
+        }
+      }
+      st.playing = false;
+    });
+    this.activeBgmSource = null;
+  }
+
   unlock(initialTrack = this.desiredTrackKey) {
     this.started = true;
     this.desiredTrackKey = initialTrack || "christmas";
     this.ensureBgmReady();
 
     try {
-      if (!this._ensureAudioGraph()) {
-        this._startHtmlFallbackTrack(this.desiredTrackKey);
+      const hasWebAudio = this._ensureAudioGraph();
+      if (hasWebAudio) {
+        if (this.ctx.state !== "running") {
+          this.ctx
+            .resume()
+            .then(() => {
+              if (!this.started || this.muted || !this.ctx || this.useHtmlBgm) return;
+              const st = this.trackState[this.currentTrackKey];
+              if (st?.gain && st.playing) {
+                const t = this.ctx.currentTime;
+                st.gain.gain.cancelScheduledValues(t);
+                st.gain.gain.setTargetAtTime(0.78, t, 0.12);
+              }
+            })
+            .catch(() => {});
+        }
+        // 播放 1 帧无声缓冲完成 iOS Safari Web Audio 同步解锁（供音效使用）
+        const silent = this.ctx.createBuffer(1, 1, 22050);
+        const silentSrc = this.ctx.createBufferSource();
+        silentSrc.buffer = silent;
+        silentSrc.connect(this.ctx.destination);
+        silentSrc.start(0);
+      }
+
+      if (this.useHtmlBgm || !hasWebAudio) {
+        this._hardStopAllWebAudioTracks();
+        this._playHtmlBgmTrack(this.desiredTrackKey, false);
         return true;
       }
-      if (this.ctx.state !== "running") {
-        this.ctx
-          .resume()
-          .then(() => {
-            if (!this.started || this.muted || !this.ctx) return;
-            const st = this.trackState[this.currentTrackKey];
-            if (st?.gain) {
-              const t = this.ctx.currentTime;
-              st.gain.gain.cancelScheduledValues(t);
-              st.gain.gain.setTargetAtTime(0.78, t, 0.12);
-            }
-          })
-          .catch(() => {});
-      }
-      // 播放 1 帧无声缓冲完成 iOS Safari Web Audio 同步解锁
-      const silent = this.ctx.createBuffer(1, 1, 22050);
-      const silentSrc = this.ctx.createBufferSource();
-      silentSrc.buffer = silent;
-      silentSrc.connect(this.ctx.destination);
-      silentSrc.start(0);
 
       const activeState = this.trackState[this.desiredTrackKey];
+      const otherKey = this.desiredTrackKey === "christmas" ? "birthday" : "christmas";
+      if (this.trackState[otherKey]?.source || this.trackState[otherKey]?.playing) {
+        this._hardStopAllWebAudioTracks();
+      }
       if (!activeState.playing) {
         this._startTrackImmediate(this.desiredTrackKey, 0.35);
       }
     } catch {
-      this._startHtmlFallbackTrack(this.desiredTrackKey);
+      this._playHtmlBgmTrack(this.desiredTrackKey, false);
     }
 
     return true;
@@ -451,15 +581,18 @@ export class GiftAudio {
       this.ctx
         .resume()
         .then(() => {
-          if (!this.started || this.muted || !this.ctx) return;
+          if (!this.started || this.muted || !this.ctx || this.useHtmlBgm) return;
           const st = this.trackState[this.currentTrackKey];
-          if (st?.gain) {
+          if (st?.gain && st.playing) {
             const t = this.ctx.currentTime;
             st.gain.gain.cancelScheduledValues(t);
             st.gain.gain.setTargetAtTime(0.78, t, 0.12);
           }
         })
         .catch(() => {});
+    }
+    if (this.bgmEl && this.started && !this.muted && this.bgmEl.paused) {
+      this.bgmEl.play().catch(() => {});
     }
     const el = this.trackState[this.currentTrackKey]?.fallbackEl;
     if (el && !this.muted && el.paused) {
@@ -531,7 +664,29 @@ export class GiftAudio {
   }
 
   _playBufferOnTrack(key, audioBuffer, fadeInSec = 0.4) {
-    if (!this.ctx || !audioBuffer) return;
+    if (!this.ctx || !audioBuffer || this.useHtmlBgm) return;
+    // 确保绝不残留另一轨音频，严格单轨先后顺序播放
+    const otherKey = key === "christmas" ? "birthday" : "christmas";
+    const otherState = this.trackState[otherKey];
+    if (otherState?.stopTimer) {
+      clearTimeout(otherState.stopTimer);
+      otherState.stopTimer = null;
+    }
+    if (otherState?.source) {
+      try {
+        otherState.source.stop();
+        otherState.source.disconnect();
+      } catch {
+        // Ignore already stopped
+      }
+      otherState.source = null;
+    }
+    if (otherState?.gain) {
+      otherState.gain.gain.cancelScheduledValues(this.ctx.currentTime);
+      otherState.gain.gain.setValueAtTime(0.0001, this.ctx.currentTime);
+    }
+    if (otherState) otherState.playing = false;
+
     const state = this.trackState[key];
     if (state.source) {
       try {
@@ -555,6 +710,7 @@ export class GiftAudio {
 
     state.source = src;
     state.playing = true;
+    this.activeBgmSource = src;
     this.currentTrackKey = key;
   }
 
@@ -590,8 +746,11 @@ export class GiftAudio {
   }
 
   setBgmDucking(duckFactor = 1.0, rampSec = 0.18) {
-    if (!this.ctx || !this.bgmDuckGain) return;
     const clamped = Math.max(0.25, Math.min(1.0, duckFactor));
+    if (this.bgmEl) {
+      this.bgmEl.volume = 0.78 * clamped;
+    }
+    if (!this.ctx || !this.bgmDuckGain) return;
     const now = this.ctx.currentTime;
     this.bgmDuckGain.gain.cancelScheduledValues(now);
     this.bgmDuckGain.gain.setTargetAtTime(clamped, now, Math.max(0.04, rampSec * 0.4));
@@ -613,15 +772,54 @@ export class GiftAudio {
       return;
     }
 
+    const token = ++this.switchToken;
+
+    if (this.useHtmlBgm || !this.ctx) {
+      this._hardStopAllWebAudioTracks();
+      if (this.currentTrackKey === trackKey && this.bgmEl && !this.bgmEl.paused && this._htmlBgmUrl) {
+        this.bgmEl.muted = this.muted;
+        this.bgmEl.volume = 0.78;
+        return;
+      }
+      this._playHtmlBgmTrack(trackKey, true);
+      return;
+    }
+
     const otherKey = trackKey === "christmas" ? "birthday" : "christmas";
+    const otherState = this.trackState[otherKey];
     const targetState = this.trackState[trackKey];
 
-    if (this.ctx && this.ctx.state !== "running") {
+    if (this.pendingStartTimer) {
+      clearTimeout(this.pendingStartTimer);
+      this.pendingStartTimer = null;
+    }
+
+    if (this.ctx.state !== "running") {
       this.resumeIfNeeded();
     }
 
     if (targetState.playing && this.currentTrackKey === trackKey) {
-      if (this.ctx && targetState.gain) {
+      if (otherState?.stopTimer) {
+        clearTimeout(otherState.stopTimer);
+        otherState.stopTimer = null;
+      }
+      if (otherState?.source) {
+        try {
+          otherState.source.stop();
+          otherState.source.disconnect();
+        } catch {
+          // Ignore
+        }
+        otherState.source = null;
+      }
+      if (otherState?.gain) {
+        const now = this.ctx.currentTime;
+        otherState.gain.gain.cancelScheduledValues(now);
+        otherState.gain.gain.setValueAtTime(0.0001, now);
+      }
+      if (otherState) otherState.playing = false;
+
+      if (targetState.gain) {
         const now = this.ctx.currentTime;
         targetState.gain.gain.cancelScheduledValues(now);
         targetState.gain.gain.setTargetAtTime(0.78, now, 0.15);
@@ -629,23 +827,31 @@ export class GiftAudio {
       return;
     }
 
-    if (!this.ctx) {
-      this._stopTrackWithFade(otherKey, 0.2);
-      this._startHtmlFallbackTrack(trackKey);
-      this.currentTrackKey = trackKey;
+    const otherIsActive = Boolean(otherState?.playing || otherState?.source);
+    if (!otherIsActive) {
+      this._hardStopAllWebAudioTracks();
+      this._startTrackImmediate(trackKey, 0.3);
       return;
     }
 
-    if (this.ctx.state !== "running") {
-      this.ctx.resume().catch(() => {});
-    }
-
-    this._stopTrackWithFade(otherKey, crossfadeSec);
-    this._startTrackImmediate(trackKey, crossfadeSec);
+    // 严格先后顺序：先短淡出旧曲（0.22s）并彻底停止，再启动新曲
+    this._stopTrackWithFade(otherKey, 0.22);
+    this.pendingStartTimer = setTimeout(() => {
+      this.pendingStartTimer = null;
+      if (token !== this.switchToken || !this.started || this.desiredTrackKey !== trackKey) return;
+      this._hardStopAllWebAudioTracks();
+      this._startTrackImmediate(trackKey, 0.3);
+    }, 240);
   }
 
   setMuted(muted) {
     this.muted = Boolean(muted);
+    if (this.bgmEl) {
+      this.bgmEl.muted = this.muted;
+      if (!this.muted && this.started && this.bgmEl.paused) {
+        this.bgmEl.play().catch(() => {});
+      }
+    }
     ["christmas", "birthday"].forEach((key) => {
       const el = this.trackState[key]?.fallbackEl;
       if (el) {

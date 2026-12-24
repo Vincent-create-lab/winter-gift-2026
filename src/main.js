@@ -1,5 +1,5 @@
 import { GIFT_CONFIG } from "../config.js";
-import { GiftAudio } from "./audio.js?v=20261223c";
+import { GiftAudio } from "./audio.js?v=20261224a";
 
 const STAGES = [
   "OPENING",
@@ -397,7 +397,7 @@ async function ensureScarfStage() {
 async function ensureVision() {
   if (vision) return vision;
   if (!visionModulePromise) {
-    visionModulePromise = import("./media.js?v=20261223c").then(({ MediaVision }) => {
+    visionModulePromise = import("./media.js?v=20261224a").then(({ MediaVision }) => {
       if (!vision) vision = new MediaVision(webcamEl);
       return vision;
     });
@@ -1354,15 +1354,14 @@ function handleCanvasTap(clientX, clientY) {
   refreshTreeControls();
 }
 
-document.addEventListener(
-  "pointerdown",
-  () => {
-    if (audio.started && !audio.muted) {
-      audio.resumeIfNeeded();
-    }
-  },
-  { passive: true }
-);
+const resumeAudioOnGesture = () => {
+  if (audio.started && !audio.muted) {
+    audio.resumeIfNeeded();
+  }
+};
+document.addEventListener("pointerdown", resumeAudioOnGesture, { passive: true });
+document.addEventListener("touchend", resumeAudioOnGesture, { passive: true });
+document.addEventListener("click", resumeAudioOnGesture, { passive: true });
 
 canvasContainer.addEventListener("pointerdown", (e) => {
   if (!audio.started && currentStage !== "OPENING") {

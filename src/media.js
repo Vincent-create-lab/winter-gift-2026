@@ -239,8 +239,10 @@ export class MediaVision {
     this.waveAnchorX = null;
     this.waveReversals = [];
     this.lastWaveTime = 0;
+    this.waveMissFrames = 0;
+    this.lastWaveStrokeAt = 0;
 
-    // 静态手势 0.35s 蓄力确认状态（FIST / OK）
+    // 静态手势 0.24s 蓄力确认状态（FIST / OK）
     this.holdCandidate = "NONE";
     this.holdStartAt = 0;
     this.holdMissFrames = 0;
@@ -600,6 +602,8 @@ export class MediaVision {
     this.waveStrokeDir = 0;
     this.waveAnchorX = null;
     this.waveReversals = [];
+    this.waveMissFrames = 0;
+    this.lastWaveStrokeAt = 0;
     this.holdCandidate = "NONE";
     this.holdStartAt = 0;
     this.holdMissFrames = 0;
@@ -678,8 +682,8 @@ export class MediaVision {
       const tipDist = dist3D(lm[0], lm[tip]);
       const pipDist = dist3D(lm[0], lm[pip]);
       const mcpDist = dist3D(lm[0], lm[mcp]);
-      const extended = a1 > 140 && a2 > 140 && tipDist > pipDist * 1.03;
-      const curled = a1 < 122 || tipDist < mcpDist * 1.15;
+      const extended = a1 > 125 && a2 > 120 && tipDist > pipDist * 1.01;
+      const curled = a1 < 125 || tipDist < mcpDist * 1.18;
       return { extended, curled };
     };
 
@@ -701,39 +705,50 @@ export class MediaVision {
       pnkF.extended;
 
     const isFist = !isOk && curledCount >= 3 && !idxF.extended && !midF.extended;
-    const isOpenPalm = !isOk && !isFist && extendedCount >= 3;
+    const isOpenPalm =
+      !isOk && !isFist && (extendedCount >= 3 || (extendedCount >= 2 && curledCount === 0));
 
-    // 3. 往返挥手判定（900ms 内发生 >= 2 次反向快速摆动才触发，与单向旋转彻底解耦）
+    // 3. 往返挥手判定（使用未平滑 rawPalmX，避免 One-Euro 抹平快速挥手幅度；兼容 iPad 低帧率与单次大幅快挥）
+    const rawPalmX = (rawNormX - 0.5) * 2;
     let triggeredWave = false;
     if (isOpenPalm) {
+      this.waveMissFrames = 0;
       if (this.waveAnchorX === null) {
-        this.waveAnchorX = palmX;
+        this.waveAnchorX = rawPalmX;
       } else {
-        const diff = palmX - this.waveAnchorX;
-        const threshold = 0.11; // 归一化坐标 [-1, 1] 中约 5.5% 屏幕宽度
+        const diff = rawPalmX - this.waveAnchorX;
+        const threshold = 0.065;
         if (Math.abs(diff) >= threshold) {
           const dir = diff > 0 ? 1 : -1;
           if (this.waveStrokeDir !== 0 && dir !== this.waveStrokeDir) {
             this.waveReversals.push(now);
+            if (Math.abs(diff) >= 0.15 && now - this.lastWaveStrokeAt <= 500) {
+              this.waveReversals.push(now);
+            }
           }
           this.waveStrokeDir = dir;
-          this.waveAnchorX = palmX;
+          this.waveAnchorX = rawPalmX;
+          this.lastWaveStrokeAt = now;
         }
       }
-      this.waveReversals = this.waveReversals.filter((t) => now - t <= 900);
-      if (this.waveReversals.length >= 2 && now - this.lastWaveTime > 850) {
+      this.waveReversals = this.waveReversals.filter((t) => now - t <= 1200);
+      if (this.waveReversals.length >= 2 && now - this.lastWaveTime > 700) {
         triggeredWave = true;
         this.lastWaveTime = now;
         this.waveReversals = [];
         this.waveStrokeDir = 0;
       }
     } else {
-      this.waveAnchorX = null;
-      this.waveStrokeDir = 0;
-      this.waveReversals = [];
+      this.waveMissFrames++;
+      if (this.waveMissFrames >= 4) {
+        this.waveAnchorX = null;
+        this.waveStrokeDir = 0;
+        this.waveReversals = [];
+        this.lastWaveStrokeAt = 0;
+      }
     }
 
-    // 4. 静态姿态（FIST / OK）0.35s 蓄力稳定确认防误触
+    // 4. 静态姿态（FIST / OK）0.24s 蓄力稳定确认防误触（3 帧容错适应 iPad CPU 帧率）
     const rawStatic = isOk ? "OK" : isFist ? "FIST" : "NONE";
     let confirmedGesture = "NONE";
     let candidateGesture = "NONE";
@@ -747,17 +762,16 @@ export class MediaVision {
         this.holdFired = false;
       }
       const heldMs = now - this.holdStartAt;
-      holdProgress = clamp(heldMs / 350, 0, 1);
+      holdProgress = clamp(heldMs / 240, 0, 1);
       candidateGesture = this.holdCandidate;
       if (holdProgress >= 1 && !this.holdFired) {
         confirmedGesture = this.holdCandidate;
         this.holdFired = true;
       }
-    } else if (this.holdCandidate !== "NONE" && this.holdMissFrames < 1) {
-      // 允许 1 帧轻微抖动容错
+    } else if (this.holdCandidate !== "NONE" && this.holdMissFrames < 3) {
       this.holdMissFrames++;
       candidateGesture = this.holdCandidate;
-      holdProgress = clamp((now - this.holdStartAt) / 350, 0, 1);
+      holdProgress = clamp((now - this.holdStartAt) / 240, 0, 1);
     } else {
       this.holdCandidate = "NONE";
       this.holdStartAt = 0;
